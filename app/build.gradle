@@ -1,0 +1,36 @@
+plugins {
+    id 'com.android.application' version '8.7.2'
+}
+android {
+    namespace 'com.lifecheck.personal'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.lifecheck.personal'
+        minSdk 23
+        targetSdk 34
+        versionCode 23
+        versionName '1.0.3'
+    }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

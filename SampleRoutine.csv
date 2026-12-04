@@ -1,0 +1,4 @@
+routine,task,seconds,color
+After drop-off,Get settled,15,#194E45
+After drop-off,Pick the first priority,30,#343F75
+After drop-off,Start the first task,15,#733C51
