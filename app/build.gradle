@@ -4,33 +4,20 @@ plugins {
 android {
     namespace 'com.lifecheck.personal'
     compileSdk 34
+    signingConfigs {
+        debug {
+            storeFile file(providers.gradleProperty('lifeCheckSigningKey')
+                    .getOrElse(System.getProperty('user.home') + '/.android/debug.keystore'))
+        }
+    }
     defaultConfig {
         applicationId 'com.lifecheck.personal'
         minSdk 23
         targetSdk 34
-        versionCode 23
-        versionName '1.0.3'
+        versionCode 27
+        versionName '1.0.7'
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+dependencies {
+    implementation 'com.google.android.gms:play-services-wearable:19.0.0'
+}

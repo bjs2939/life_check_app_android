@@ -20,6 +20,10 @@ public final class RoutineReminders extends BroadcastReceiver {
     private static final String CHANNEL = "routine_reminders";
 
     @Override public void onReceive(Context context, Intent intent) {
+        if (AffirmationReminder.FIRE.equals(intent.getAction())) {
+            AffirmationReminder.fire(context);
+            return;
+        }
         try (RoutineStore store = new RoutineStore(context)) {
             if (!FIRE.equals(intent.getAction())) {
                 scheduleAll(context, store);
@@ -36,6 +40,7 @@ public final class RoutineReminders extends BroadcastReceiver {
 
     static void scheduleAll(Context context, RoutineStore store) {
         for (RoutineStore.Reminder reminder : store.reminders()) schedule(context, reminder);
+        AffirmationReminder.schedule(context);
     }
 
     static boolean exactAllowed(Context context) {
@@ -44,9 +49,12 @@ public final class RoutineReminders extends BroadcastReceiver {
     }
 
     static void schedule(Context context, RoutineStore.Reminder reminder) {
-        AlarmManager alarms = context.getSystemService(AlarmManager.class);
-        PendingIntent pending = alarmIntent(context, reminder.id);
         long next = ReminderSchedule.next(System.currentTimeMillis(), reminder.hour, reminder.minute, reminder.days);
+        scheduleAlarm(context, alarmIntent(context, reminder.id), next);
+    }
+
+    static void scheduleAlarm(Context context, PendingIntent pending, long next) {
+        AlarmManager alarms = context.getSystemService(AlarmManager.class);
         try {
             if (exactAllowed(context)) {
                 alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending);

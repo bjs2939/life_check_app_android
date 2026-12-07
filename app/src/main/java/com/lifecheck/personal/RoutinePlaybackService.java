@@ -33,6 +33,13 @@ public final class RoutinePlaybackService extends Service {
     private PowerManager.WakeLock wakeLock;
     private long wakeRenewAt;
     private RunAudio output;
+    private com.google.android.gms.wearable.MessageClient watchMessages;
+    private final com.google.android.gms.wearable.MessageClient.OnMessageReceivedListener watchListener = event -> {
+        if (!WatchLink.REQUEST.equals(event.getPath()) || event.getData().length > 4096) return;
+        String sender = event.getSourceNodeId();
+        byte[] data = event.getData().clone();
+        handler.post(() -> handleWatchRequest(sender, data));
+    };
 
     static RunAudio acquireAudio(Context context) {
         if (audio == null) audio = new RunAudio(context.getApplicationContext());
@@ -78,6 +85,8 @@ public final class RoutinePlaybackService extends Service {
         super.onCreate();
         store = new RoutineStore(this);
         output = acquireAudio(this);
+        watchMessages = com.google.android.gms.wearable.Wearable.getMessageClient(this);
+        watchMessages.addListener(watchListener);
         PowerManager power = getSystemService(PowerManager.class);
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LifeCheck:RoutinePlayback");
         wakeLock.setReferenceCounted(false);
@@ -162,6 +171,57 @@ public final class RoutinePlaybackService extends Service {
         handler.postDelayed(tick, wait);
     }
 
+    private void handleWatchRequest(String node, byte[] data) {
+        if (activityVisible) return;
+        try {
+            org.json.JSONObject request = WatchLink.request(data);
+            RoutineRun run = current;
+            long now = SystemClock.elapsedRealtime();
+            if (WatchLink.matches(run, request) && (run.paused || run.deadline > now)) {
+                String action = null;
+                String task = run.currentTask().name;
+                switch (request.optString("command")) {
+                    case "pause":
+                        if (run.paused) run.deadline = now + run.remaining;
+                        else run.remaining = Math.max(1, run.timeLeft(now));
+                        run.paused = !run.paused;
+                        if (run.paused) output.silence();
+                        action = run.paused ? "Paused" : "Resumed";
+                        break;
+                    case "back":
+                        if (run.index > 0) {
+                            output.silence();
+                            run.index--;
+                            run.remaining = run.currentTask().durationMs;
+                            run.deadline = now + run.remaining;
+                            task = run.currentTask().name;
+                            action = "Returned to previous task";
+                        }
+                        break;
+                    case "next":
+                        output.silence();
+                        task = run.advance(now);
+                        if (run.index >= run.tasks.size()) {
+                            long time = System.currentTimeMillis();
+                            run.finish(this, store, "Skipped", task, time, "Finished");
+                            output.routineComplete(time);
+                            publish(null);
+                        } else action = "Skipped";
+                        break;
+                    default:
+                        break;
+                }
+                if (action != null) {
+                    run.checkpoint(this, store, action, task, System.currentTimeMillis(), false);
+                    updateOwner();
+                }
+            }
+            WatchLink.sendState(watchMessages, node, request, current, store);
+        } catch (org.json.JSONException ignored) {
+            // Ignore messages outside the watch protocol.
+        }
+    }
+
     private void updateWakeLock(long now) {
         if (!wakeLock.isHeld() || now >= wakeRenewAt) {
             wakeLock.acquire(120000L);
@@ -182,10 +242,9 @@ public final class RoutinePlaybackService extends Service {
         if (instance == this) instance = null;
         handler.removeCallbacksAndMessages(null);
         releaseWakeLock();
+        watchMessages.removeListener(watchListener);
         releaseAudio();
         store.close();
         super.onDestroy();
     }
 }
-
-

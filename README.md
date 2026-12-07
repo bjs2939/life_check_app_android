@@ -8,7 +8,7 @@ LifeCheck is a personal Android routine timer. Create an ordered list of tasks w
 - Move controls change the order for the current run. Edits saved through the routine editor apply to future runs. Saved routines, current run state, and events live in an on-device SQLite database.
 - **Run history** shows the 150 most recent events.
 
-The app keeps the screen awake while the timer is visible. The timer reads each task name using an installed offline English voice and beeps at 3, 2, 1 and 0, including with the screen locked. The voice and beeps volume slider applies to both cues. The phone media volume sets the overall level. A feminine voice is preferred when the engine identifies one. An active routine uses an Android foreground service when you leave the app. Tap its notification to return to the timer.
+The app keeps the screen awake while the timer is visible. The timer reads each task name using an installed offline English voice and beeps at 3, 2, 1 and 0, including with the screen locked. The voice and beeps slider temporarily lowers both cues and resets to 100% on each new task. The phone media volume sets the overall level. A feminine voice is preferred when the engine identifies one. An active routine uses an Android foreground service when you leave the app. Tap its notification to return to the timer.
 
 ## Install the debug build
 
@@ -22,7 +22,7 @@ In the editor, **+** and **Add task above/below** focus the new task name and op
 
 During a run, **Edit color** applies the task color immediately and saves it for future runs. A distinct chime plays when the routine finishes. **Split Task** in the timer menu pauses the countdown while you name and time two versions of the active task. Both start with the original duration and must have different names. Saving updates the current run and saved routine. **Add next task** saves the new task to the routine immediately. **Edit routine → Save and return to timer** applies your edits to the saved routine and current run.
 
-During a run, **Move <<** swaps the active task with the previous task and follows the active timer. **Move >>** swaps it with the next task, starts that next task, and saves the deferred task’s remaining time for when it comes up again.
+During a run, **Move <<** swaps the active task with the previous task and follows the active timer. **Move >>** swaps it with the next task, starts that next task, and saves the deferred task’s full duration for when it comes up again.
 
 ## Editing, navigating, and notes
 
@@ -30,13 +30,17 @@ During playback, **Edit routine** opens the whole routine at the active task. **
 
 The timer menu offers **Go to task**, **Edit task name**, **Delete task**, and **Move __ << / Move __ >>** for moves of several positions. A forward move sends the active task later in the run and switches to the next task. A backward move follows the active task. The color picker has six basic colors and 48 additional shades. Editor cards are tinted to match the selected task color.
 
-From **⋯ → Notes**, delete one note, select a routine section, or select all. Bulk deletion asks for confirmation. Voice playback targets a 6 dB boost where supported, with the same audio slider and phone media volume controls.
+From **⋯ → Notes**, delete one note, select a routine section, or select all. Bulk deletion asks for confirmation. Voice playback targets a 12 dB boost where supported and requests temporary Android audio ducking while speaking.
 
 ## Routine notifications and preferences
 
 From the top-right **⋯** menu, choose **Routine notifications → Add reminder**. Pick a routine, time, and days. Weekdays are preselected. Enable LifeCheck notifications and allow exact alarms for precise timing. Tap **Start routine** on the notification to open its timer. Android sound and Do Not Disturb settings govern how the reminder sounds.
 
 The same menu lets you switch theme, arrange routines by dragging, and set automatic task colors by keyword. New tasks start with a randomly selected color. An auto color rule can replace it as you type a matching task name. Use **Apply to saved routines** to recolor matching existing tasks.
+
+## Affirmation reminders
+
+Open the main **⋯** menu and choose **Affirmation reminders**. Write an affirmation, pick a daily time, enable the reminder and save. **Send test notification** previews it immediately. Phone notification and exact-alarm settings also apply to affirmation reminders.
 
 ## Back up routines and update
 
@@ -60,3 +64,11 @@ Pick the first priority,1:35
 Run `powershell -ExecutionPolicy Bypass -File .\Build-Debug.ps1` from the project directory. It uses Android Studio’s bundled JDK, Android SDK platform 34, and build-tools 35.0.0. The script signs the APK with the local Android debug keystore. Keep using the same key for updates so Android can install them over this build and keep your routines and history.
 
 The project also includes Gradle configuration for opening the folder in Android Studio.
+
+## Wear OS prototype
+
+Install the updated phone APK and the separate `LifeCheck-Watch.apk` on the watch. Both builds must use the same signing key so Google Play services can connect them. On the phone, copy the watch APK to Downloads and use Wear Installer 2 → Custom APK after pairing it to the watch through Wireless debugging.
+
+Open LifeCheck on the phone and watch. With the phone on the routine list, choose a saved routine on the watch to start it. The watch shows the active task, its color, and the countdown. Back, Pause/Resume, and Next control the phone run, including while an active run continues in the phone background. The watch vibrates during its visible countdown. Try sample works without a phone.
+
+To rebuild both APKs, run `powershell -ExecutionPolicy Bypass -File .\Build-Debug.ps1 -IncludeWatch`. The first build may download Gradle and the Wear OS Data Layer dependency.

@@ -6,3 +6,4 @@ local.properties
 
 /LifeCheck.apk
 *.keystore
+/LifeCheck-Watch.apk

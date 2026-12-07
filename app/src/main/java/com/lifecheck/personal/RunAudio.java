@@ -2,6 +2,9 @@ package com.lifecheck.personal;
 
 import android.content.Context;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.os.Build;
 import android.media.SoundPool;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.Voice;
@@ -10,8 +13,16 @@ import java.util.Locale;
 final class RunAudio {
     static final int COMPLETION_AUDIO_MS = 650;
     private final TextToSpeech speech;
-    private final android.content.SharedPreferences preferences;
-    private int volume;
+    private int volume = 100;
+    private final AudioManager audioManager;
+    private final AudioFocusRequest duckRequest;
+    private boolean holdsAudioFocus;
+    private String fallbackRequest;
+    private final AudioManager.OnAudioFocusChangeListener focusListener = change -> {
+        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            stopVoice();
+        }
+    };
     private SoundPool tones;
     private int cue;
     private int finish;
@@ -31,8 +42,11 @@ final class RunAudio {
 
     RunAudio(Context context) {
         cache = context.getCacheDir();
-        preferences = context.getSharedPreferences("routine_audio", Context.MODE_PRIVATE);
-        volume = preferences.getInt("volume", 100);
+        audioManager = context.getSystemService(AudioManager.class);
+        duckRequest = Build.VERSION.SDK_INT >= 26 ? new AudioFocusRequest.Builder(
+                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(voiceAttributes()).setOnAudioFocusChangeListener(focusListener, main).build()
+                : null;
         try {
             AudioAttributes attributes = new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -84,8 +98,14 @@ final class RunAudio {
         }
         speech.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
             @Override public void onStart(String id) {}
-            @Override public void onDone(String id) { main.post(() -> playVoice(id)); }
-            @Override public void onError(String id) { main.post(() -> fallbackVoice(id)); }
+            @Override public void onDone(String id) { main.post(() -> {
+                if (id.equals(fallbackRequest)) clearVoice();
+                else playVoice(id);
+            }); }
+            @Override public void onError(String id) { main.post(() -> {
+                if (id.equals(fallbackRequest)) clearVoice();
+                else fallbackVoice(id);
+            }); }
         });
         if (pending != null) announce(pending);
     }
@@ -113,21 +133,25 @@ final class RunAudio {
         if (!id.equals(request) || closed || volume == 0) return;
         try {
             player = new android.media.MediaPlayer();
-            player.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            player.setAudioAttributes(voiceAttributes());
             player.setDataSource(voiceFile.getAbsolutePath());
             player.setOnPreparedListener(prepared -> {
                 if (player != prepared) return;
                 try {
                     gain = new android.media.audiofx.LoudnessEnhancer(prepared.getAudioSessionId());
-                    gain.setTargetGain(600);
+                    gain.setTargetGain(1200);
                     gain.setEnabled(true);
                 } catch (RuntimeException unavailable) {
                     if (gain != null) gain.release();
                     gain = null;
                 }
                 prepared.setVolume(volume / 100f, volume / 100f);
-                prepared.start();
+                requestVoiceFocus();
+                try {
+                    prepared.start();
+                } catch (RuntimeException unavailable) {
+                    fallbackVoice(id);
+                }
             });
             player.setOnCompletionListener(finished -> {
                 if (player == finished) clearVoice();
@@ -149,11 +173,47 @@ final class RunAudio {
         if (closed || volume == 0) return;
         android.os.Bundle params = new android.os.Bundle();
         params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume / 100f);
-        speech.speak(task, TextToSpeech.QUEUE_FLUSH, params, "lifecheck-task");
+        String fallbackId = "fallback-" + ++requestNumber;
+        fallbackRequest = fallbackId;
+        requestVoiceFocus();
+        if (speech.speak(task, TextToSpeech.QUEUE_FLUSH, params, fallbackId) != TextToSpeech.SUCCESS) {
+            clearVoice();
+        } else {
+            main.postDelayed(() -> {
+                if (fallbackId.equals(fallbackRequest)) stopVoice();
+            }, 30000);
+        }
+    }
+
+    private static AudioAttributes voiceAttributes() {
+        return new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
+    }
+
+    private void requestVoiceFocus() {
+        if (holdsAudioFocus || audioManager == null) return;
+        int result = Build.VERSION.SDK_INT >= 26 ? audioManager.requestAudioFocus(duckRequest)
+                : audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+        holdsAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+    }
+
+    private void releaseVoiceFocus() {
+        if (!holdsAudioFocus) return;
+        holdsAudioFocus = false;
+        if (Build.VERSION.SDK_INT >= 26) audioManager.abandonAudioFocusRequest(duckRequest);
+        else audioManager.abandonAudioFocus(focusListener);
+    }
+
+    private void stopVoice() {
+        pending = null;
+        if (ready) speech.stop();
+        clearVoice();
     }
 
     private void clearVoice() {
         request = null;
+        fallbackRequest = null;
         voiceText = null;
         if (gain != null) {
             gain.release();
@@ -167,6 +227,7 @@ final class RunAudio {
             voiceFile.delete();
             voiceFile = null;
         }
+        releaseVoiceFocus();
     }
 
     void beep(int seconds) {
@@ -191,17 +252,14 @@ final class RunAudio {
     void setVolume(int value) {
         volume = value;
         if (volume == 0) silence();
-        else if (tones != null && playback != 0) tones.setVolume(playback, volume / 100f, volume / 100f);
-    }
-
-    void saveVolume() {
-        preferences.edit().putInt("volume", volume).apply();
+        else {
+            if (tones != null && playback != 0) tones.setVolume(playback, volume / 100f, volume / 100f);
+            if (player != null) player.setVolume(volume / 100f, volume / 100f);
+        }
     }
 
     void silence() {
-        pending = null;
-        if (ready) speech.stop();
-        clearVoice();
+        stopVoice();
         if (tones != null && playback != 0) tones.stop(playback);
     }
 
@@ -212,7 +270,3 @@ final class RunAudio {
         if (tones != null) tones.release();
     }
 }
-
-
-
-

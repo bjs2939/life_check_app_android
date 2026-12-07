@@ -87,6 +87,15 @@ public class MainActivity extends Activity {
     private RoutineRun run;
     private TextView countdown;
     private Button pauseButton;
+    private android.widget.SeekBar runVolume;
+    private TextView runVolumeLabel;
+    private com.google.android.gms.wearable.MessageClient watchMessages;
+    private final com.google.android.gms.wearable.MessageClient.OnMessageReceivedListener watchListener = event -> {
+        if (!WatchLink.REQUEST.equals(event.getPath()) || event.getData().length > 4096) return;
+        String sender = event.getSourceNodeId();
+        byte[] data = event.getData().clone();
+        runOnUiThread(() -> handleWatchRequest(sender, data));
+    };
     private boolean resumed;
     private boolean editingRun;
     private boolean editingOtherRoutine;
@@ -102,6 +111,7 @@ public class MainActivity extends Activity {
         paper = dark ? 0xff101a17 : 0xfff4f7f2;
         cardColor = dark ? 0xff1c2a25 : Color.WHITE;
         store = new RoutineStore(this);
+        watchMessages = com.google.android.gms.wearable.Wearable.getMessageClient(this);
         RoutinePlaybackService.setActivityVisible(true);
         audio = RoutinePlaybackService.acquireAudio(this);
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
@@ -187,6 +197,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        watchMessages.addListener(watchListener);
         resumed = true;
         boolean allowed = RoutineReminders.exactAllowed(this);
         if (allowed != exactAlarms) {
@@ -212,9 +223,9 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        watchMessages.removeListener(watchListener);
         resumed = false;
         handler.removeCallbacksAndMessages(null);
-        audio.saveVolume();
         RoutinePlaybackService.setActivityVisible(false);
         super.onPause();
     }
@@ -362,6 +373,7 @@ public class MainActivity extends Activity {
         menu.getMenu().add(0, 3, 2, "Auto colors");
         menu.getMenu().add(0, 4, 3, "Arrange routines");
         menu.getMenu().add(0, 5, 4, "Notes");
+        menu.getMenu().add(0, 6, 5, "Affirmation reminders");
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1:
@@ -372,10 +384,67 @@ public class MainActivity extends Activity {
                 case 3: autoColors(); return true;
                 case 4: arrangeRoutines(); return true;
                 case 5: notesScreen(); return true;
+                case 6: affirmationScreen(); return true;
                 default: return false;
             }
         });
         menu.show();
+    }
+
+    private void affirmationScreen() {
+        frame("affirmations", paper);
+        text(page, "Affirmation reminders", 30, ink, true);
+        android.content.SharedPreferences saved = AffirmationReminder.settings(this);
+        EditText messageField = field(page, "Your affirmation",
+                saved.getString("message", "I can take the next small step."), false);
+        messageField.setSingleLine(false);
+        messageField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        messageField.setMinLines(2);
+        messageField.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(300)});
+
+        int[] time = {saved.getInt("hour", 8), saved.getInt("minute", 0)};
+        Button timeButton = button(page, "Daily at " + reminderTime(time[0], time[1]), () -> {});
+        timeButton.setOnClickListener(view -> new android.app.TimePickerDialog(this, (picker, hour, minute) -> {
+            time[0] = hour;
+            time[1] = minute;
+            timeButton.setText("Daily at " + reminderTime(hour, minute));
+        }, time[0], time[1], android.text.format.DateFormat.is24HourFormat(this)).show());
+
+        android.widget.CheckBox enabled = new android.widget.CheckBox(this);
+        enabled.setText("Enable daily reminder");
+        enabled.setTextColor(ink);
+        enabled.setChecked(saved.getBoolean("enabled", false));
+        page.addView(enabled);
+
+        button(page, "Save reminder", () -> {
+            String affirmation = affirmationText(messageField);
+            if (affirmation == null) return;
+            saved.edit().putString("message", affirmation).putInt("hour", time[0]).putInt("minute", time[1])
+                    .putBoolean("enabled", enabled.isChecked()).apply();
+            AffirmationReminder.schedule(this);
+            message(enabled.isChecked() ? "Daily affirmation saved." : "Affirmation reminder turned off.");
+        });
+        button(page, "Send test notification", () -> {
+            String affirmation = affirmationText(messageField);
+            if (affirmation != null && !AffirmationReminder.notify(this, affirmation)) enableNotifications();
+        });
+        if (!getSystemService(android.app.NotificationManager.class).areNotificationsEnabled()) {
+            button(page, "Enable notifications", this::enableNotifications);
+        }
+        if (!exactAlarms && android.os.Build.VERSION.SDK_INT >= 31) {
+            text(page, "Without exact alarms, Android may deliver the reminder later.", 15, muted, false);
+            button(page, "Allow exact alarms", () -> startActivity(new Intent(
+                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName()))));
+        }
+        button(page, "Back to routines", this::home);
+    }
+
+    private String affirmationText(EditText input) {
+        String text = input.getText().toString().trim();
+        if (!text.isEmpty()) return text;
+        input.setError("Enter an affirmation.");
+        return null;
     }
 
     private void remindersScreen() {
@@ -590,7 +659,8 @@ public class MainActivity extends Activity {
         menu.getMenu().add(0, 3, 2, "Reduce all by 5%");
         if (hasReduction(routine)) menu.getMenu().add(0, 5, 3, "Undo last 5% reduction");
         menu.getMenu().add(0, 6, 4, "Increment reps");
-        menu.getMenu().add(0, 4, 5, "Delete");
+        menu.getMenu().add(0, 7, 5, "Copy Routine");
+        menu.getMenu().add(0, 4, 6, "Delete");
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1: editor(routine); return true;
@@ -599,10 +669,29 @@ public class MainActivity extends Activity {
                 case 4: confirmDelete(routine); return true;
                 case 5: undoReduction(routine); return true;
                 case 6: incrementReps(routine); return true;
+                case 7: copyRoutine(routine); return true;
                 default: return false;
             }
         });
         menu.show();
+    }
+
+    private void copyRoutine(RoutineStore.Routine source) {
+        java.util.Set<String> names = new java.util.HashSet<>();
+        for (RoutineStore.Routine routine : store.list()) names.add(routine.name.toLowerCase(Locale.ROOT));
+        int number = 2;
+        String name;
+        do {
+            name = source.name + " (" + number++ + ")";
+        } while (names.contains(name.toLowerCase(Locale.ROOT)));
+
+        RoutineStore.Routine copy = new RoutineStore.Routine(0, name);
+        for (RoutineStore.Task task : source.tasks) {
+            copy.tasks.add(new RoutineStore.Task(task.name, task.durationMs, task.color));
+        }
+        store.save(copy);
+        home();
+        message("Created " + name + ".");
     }
 
     private void confirmReduction(RoutineStore.Routine routine) {
@@ -1245,6 +1334,7 @@ public class MainActivity extends Activity {
         editingRun = false;
         editingOtherRoutine = false;
         RoutinePlaybackService.setActivityVisible(resumed);
+        audio.setVolume(100);
         run = new RoutineRun();
         run.name = routine.name;
         run.routineId = routine.id;
@@ -1255,6 +1345,28 @@ public class MainActivity extends Activity {
         RoutinePlaybackService.publish(run);
         if (resumed) startBackgroundPlayback();
         runner();
+    }
+
+    private void handleWatchRequest(String node, byte[] data) {
+        if (!resumed || editingOtherRoutine) return;
+        try {
+            JSONObject request = WatchLink.request(data);
+            String command = request.optString("command");
+            if ("start".equals(command) && run == null && ("home".equals(screen) || "summary".equals(screen))) {
+                RoutineStore.Routine routine = store.find(request.optLong("routineId"));
+                if (routine != null) start(routine);
+            } else if ("run".equals(screen) && WatchLink.matches(run, request)) {
+                switch (command) {
+                    case "back": previousTask(); break;
+                    case "next": advanceManually("Skipped"); break;
+                    case "pause": togglePause(); break;
+                    default: break;
+                }
+            }
+            WatchLink.sendState(watchMessages, node, request, run, store);
+        } catch (JSONException ignored) {
+            // Ignore malformed messages from an older prototype.
+        }
     }
 
     private void startBackgroundPlayback() {
@@ -1310,25 +1422,51 @@ public class MainActivity extends Activity {
         updateCountdown();
     }
 
+    private static final class TimerOption {
+        final String label;
+        final Runnable action;
+        final boolean requiresSameTask;
+
+        TimerOption(String label, Runnable action, boolean requiresSameTask) {
+            this.label = label;
+            this.action = action;
+            this.requiresSameTask = requiresSameTask;
+        }
+    }
+
     private void timerMenu() {
         RoutineRun expected = run;
+        if (expected == null) return;
         int task = expected.index;
-        String[] labels = {"TX2", "TX.75", "Move <<", "Move >>", "Move __ <<", "Move __ >>",
-                "Go to task", "Edit task name", "Edit color", "Add next task", "Split Task",
-                "Delete task", "Edit routine", "Add note", "End routine", "Edit Other Routine"};
-        Runnable[] actions = {() -> changeTaskTime(200, "TX2"), () -> changeTaskTime(75, "TX.75"),
-                () -> moveRunningTask(-1), () -> moveRunningTask(1),
-                () -> moveTaskByCount(-1), () -> moveTaskByCount(1),
-                this::pickRunningTask, this::renameRunningTask, this::editRunningColor,
-                this::addNextTask, this::splitRunningTask, this::deleteRunningTask,
-                this::editRunningRoutine, this::addRunNote, this::confirmStop, this::editOtherRoutine};
+        TimerOption[] options = {
+                new TimerOption("Add next task", this::addNextTask, true),
+                new TimerOption("Add note", this::addRunNote, true),
+                new TimerOption("Delete task", this::deleteRunningTask, true),
+                new TimerOption("Edit color", this::editRunningColor, true),
+                new TimerOption("Edit Other Routine", this::editOtherRoutine, false),
+                new TimerOption("Edit routine", this::editRunningRoutine, false),
+                new TimerOption("Edit task name", this::renameRunningTask, true),
+                new TimerOption("End routine", this::confirmStop, false),
+                new TimerOption("Go to task", this::pickRunningTask, false),
+                new TimerOption("Move <<", () -> moveRunningTask(-1), true),
+                new TimerOption("Move >>", () -> moveRunningTask(1), true),
+                new TimerOption("Move __ <<", () -> moveTaskByCount(-1), true),
+                new TimerOption("Move __ >>", () -> moveTaskByCount(1), true),
+                new TimerOption("Split Task", this::splitRunningTask, true),
+                new TimerOption("TX.75", () -> changeTaskTime(75, "TX.75"), true),
+                new TimerOption("TX2", () -> changeTaskTime(200, "TX2"), true)
+        };
+        java.util.Arrays.sort(options, (first, second) -> first.label.compareToIgnoreCase(second.label));
+        String[] labels = new String[options.length];
+        for (int i = 0; i < options.length; i++) labels[i] = options[i].label;
         new AlertDialog.Builder(this).setTitle("Routine controls").setItems(labels, (dialog, which) -> {
             if (run != expected) return;
-            if (run.index != task && which != 6 && which != 12 && which != 14 && which != 15) {
+            TimerOption option = options[which];
+            if (run.index != task && option.requiresSameTask) {
                 message("The active task changed. Open the menu again for the new task.");
                 return;
             }
-            actions[which].run();
+            option.action.run();
         }).setNegativeButton("Cancel", null).show();
     }
 
@@ -1479,7 +1617,9 @@ public class MainActivity extends Activity {
 
     private void addVolumeSlider(LinearLayout parent, int foreground) {
         TextView label = text(parent, "Voice and beeps volume  " + audio.volume() + "%", 16, foreground, true);
+        runVolumeLabel = label;
         android.widget.SeekBar volume = new android.widget.SeekBar(this);
+        runVolume = volume;
         volume.setContentDescription("Voice and beeps volume");
         volume.setMax(100);
         volume.setProgress(audio.volume());
@@ -1490,7 +1630,6 @@ public class MainActivity extends Activity {
             @Override public void onProgressChanged(android.widget.SeekBar bar, int value, boolean fromUser) {
                 if (!fromUser) return;
                 audio.setVolume(value);
-                audio.saveVolume();
                 label.setText("Voice and beeps volume  " + value + "%");
             }
             @Override public void onStartTrackingTouch(android.widget.SeekBar bar) {}
@@ -1512,6 +1651,7 @@ public class MainActivity extends Activity {
             runner();
             return;
         }
+        pauseButton.setText(run.paused ? "Resume" : "Pause ||");
         long remaining = timeLeft();
         long seconds = (remaining + 999) / 1000;
         countdown.setTextSize(seconds >= 3600 ? 52 : 76);
@@ -1519,6 +1659,10 @@ public class MainActivity extends Activity {
                 : String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60));
         if (resumed) {
             run.cue(audio, SystemClock.elapsedRealtime());
+            if (runVolume.getProgress() != audio.volume()) {
+                runVolume.setProgress(audio.volume());
+                runVolumeLabel.setText("Voice and beeps volume  " + audio.volume() + "%");
+            }
             if (!run.paused) handler.postDelayed(tick, Math.max(1, (remaining - 1) % 100 + 1));
         }
     }
@@ -1884,25 +2028,9 @@ public class MainActivity extends Activity {
 
     private void moveRunningTask(int direction) {
         if (run == null || !stillCurrent(run, run.index)) return;
-        int neighbor = run.index + direction;
-        if (neighbor < 0 || neighbor >= run.tasks.size()) return;
         RoutineStore.Task moving = currentTask();
-        run.tasks.remove(run.index);
-        run.tasks.add(neighbor, moving);
-        if (direction < 0) {
-            if (run.announcedIndex == run.index) run.announcedIndex = neighbor;
-            run.index = neighbor;
-        } else {
-            int milliseconds = (int) Math.max(1, timeLeft());
-            RoutineStore.Task deferred = moving.withDuration(milliseconds, 0);
-            Integer position = run.savedPositions.remove(moving);
-            if (position != null) run.savedPositions.put(deferred, position);
-            run.tasks.set(neighbor, deferred);
-            audio.silence();
-            run.announcedIndex = -1;
-            run.remaining = currentTask().durationMs;
-            run.deadline = SystemClock.elapsedRealtime() + run.remaining;
-        }
+        if (!run.moveActiveTask(direction, SystemClock.elapsedRealtime())) return;
+        if (direction > 0) audio.silence();
         checkpoint(direction < 0 ? "Moved task back" : "Deferred task", moving.name,
                 System.currentTimeMillis(), false);
         runner();
@@ -2404,45 +2532,3 @@ public class MainActivity extends Activity {
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

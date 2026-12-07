@@ -42,6 +42,7 @@ final class RoutineRun {
 
     void cue(RunAudio audio, long now) {
         if (announcedIndex != index) {
+            audio.setVolume(100);
             announcedIndex = index;
             lastBeep = 4;
             announceAt = Math.max(now, zeroToneUntil);
@@ -62,6 +63,22 @@ final class RoutineRun {
             audio.beep(0);
             zeroToneUntil = now + 215;
         }
+    }
+
+    boolean moveActiveTask(int shift, long now) {
+        int destination = index + shift;
+        if (shift == 0 || destination < 0 || destination >= tasks.size()) return false;
+        RoutineStore.Task moving = tasks.remove(index);
+        tasks.add(destination, moving);
+        if (shift < 0) {
+            if (announcedIndex == index) announcedIndex = destination;
+            index = destination;
+        } else {
+            announcedIndex = -1;
+            remaining = currentTask().durationMs;
+            deadline = now + remaining;
+        }
+        return true;
     }
 
     String advance(long startNextAt) {
@@ -154,7 +171,3 @@ final class RoutineRun {
         return restored;
     }
 }
-
-
-
-
