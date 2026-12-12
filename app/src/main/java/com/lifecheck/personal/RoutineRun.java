@@ -65,6 +65,26 @@ final class RoutineRun {
         }
     }
 
+    void insertSavedTask(int position, RoutineStore.Task task) {
+        int insertion = tasks.size();
+        for (int i = 0; i < tasks.size(); i++) {
+            Integer saved = savedPositions.get(tasks.get(i));
+            if (saved != null && saved == position) {
+                insertion = i;
+                break;
+            }
+        }
+        for (java.util.Map.Entry<RoutineStore.Task, Integer> entry : savedPositions.entrySet()) {
+            if (entry.getValue() >= position) entry.setValue(entry.getValue() + 1);
+        }
+        tasks.add(insertion, task);
+        savedPositions.put(task, position);
+        if (insertion <= index) {
+            if (announcedIndex == index) announcedIndex++;
+            index++;
+        }
+    }
+
     boolean moveActiveTask(int shift, long now) {
         int destination = index + shift;
         if (shift == 0 || destination < 0 || destination >= tasks.size()) return false;

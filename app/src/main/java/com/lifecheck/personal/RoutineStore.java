@@ -43,6 +43,7 @@ final class RoutineStore extends SQLiteOpenHelper {
     static final class Routine {
         long id;
         String name;
+        int weekdays;
         final List<Task> tasks = new ArrayList<>();
 
         Routine(long id, String name) {
@@ -52,7 +53,7 @@ final class RoutineStore extends SQLiteOpenHelper {
     }
 
     RoutineStore(Context context) {
-        super(context, "lifecheck.db", null, 5);
+        super(context, "lifecheck.db", null, 6);
     }
 
     @Override public void onConfigure(SQLiteDatabase db) {
@@ -60,7 +61,7 @@ final class RoutineStore extends SQLiteOpenHelper {
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE routine (id INTEGER PRIMARY KEY, name TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0)");
+        db.execSQL("CREATE TABLE routine (id INTEGER PRIMARY KEY, name TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, weekdays INTEGER NOT NULL DEFAULT 0)");
         createTasks(db, "task");
         db.execSQL("CREATE TABLE event (id INTEGER PRIMARY KEY, happened_at INTEGER NOT NULL,"
                 + " routine TEXT NOT NULL, action TEXT NOT NULL, task TEXT,"
@@ -89,6 +90,7 @@ final class RoutineStore extends SQLiteOpenHelper {
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        if (oldVersion < 6) db.execSQL("ALTER TABLE routine ADD COLUMN weekdays INTEGER NOT NULL DEFAULT 0");
         if (oldVersion < 5) createNotes(db);
         if (oldVersion < 3) {
             db.execSQL("ALTER TABLE routine ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0");
@@ -134,16 +136,16 @@ final class RoutineStore extends SQLiteOpenHelper {
     List<Routine> list() {
         List<Routine> routines = new ArrayList<>();
         try (Cursor rows = getReadableDatabase().rawQuery(
-                "SELECT id, name FROM routine ORDER BY sort_order = 0, sort_order, name COLLATE NOCASE, id", null)) {
-            while (rows.moveToNext()) routines.add(read(rows.getLong(0), rows.getString(1)));
+                "SELECT id, name, weekdays FROM routine ORDER BY sort_order = 0, sort_order, name COLLATE NOCASE, id", null)) {
+            while (rows.moveToNext()) routines.add(read(rows.getLong(0), rows.getString(1), rows.getInt(2)));
         }
         return routines;
     }
 
     Routine find(long id) {
-        try (Cursor row = getReadableDatabase().rawQuery("SELECT name FROM routine WHERE id = ?",
+        try (Cursor row = getReadableDatabase().rawQuery("SELECT name, weekdays FROM routine WHERE id = ?",
                 new String[]{Long.toString(id)})) {
-            return row.moveToFirst() ? read(id, row.getString(0)) : null;
+            return row.moveToFirst() ? read(id, row.getString(0), row.getInt(1)) : null;
         }
     }
 
@@ -210,8 +212,9 @@ final class RoutineStore extends SQLiteOpenHelper {
         getWritableDatabase().delete("reminder", "id = ?", new String[]{Long.toString(id)});
     }
 
-    private Routine read(long id, String name) {
+    private Routine read(long id, String name, int weekdays) {
         Routine routine = new Routine(id, name);
+        routine.weekdays = weekdays;
         try (Cursor rows = getReadableDatabase().rawQuery(
                 "SELECT name, duration_ms, color, undo_ms FROM task WHERE routine_id = ? ORDER BY position",
                 new String[]{Long.toString(id)})) {
@@ -226,6 +229,7 @@ final class RoutineStore extends SQLiteOpenHelper {
         try {
             ContentValues values = new ContentValues();
             values.put("name", routine.name);
+            values.put("weekdays", routine.weekdays);
             long id = routine.id;
             if (id == 0) {
                 id = db.insertOrThrow("routine", null, values);
@@ -275,6 +279,7 @@ final class RoutineStore extends SQLiteOpenHelper {
     private List<Object> routineContents(Routine routine) {
         List<Object> contents = new ArrayList<>();
         contents.add(routine.name);
+        contents.add(routine.weekdays);
         for (Task task : routine.tasks) {
             contents.add(task.name);
             contents.add(task.durationMs);
@@ -327,9 +332,3 @@ final class RoutineStore extends SQLiteOpenHelper {
                 "SELECT happened_at, routine, action, task FROM event ORDER BY id DESC LIMIT 150", null);
     }
 }
-
-
-
-
-
-

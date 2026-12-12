@@ -24,7 +24,9 @@ final class RoutineBackup {
                 json.beginObject().name("name").value(task.name).name("seconds").value(java.math.BigDecimal.valueOf(task.durationMs, 3))
                         .name("color").value(RoutineCsv.colorHex(task.color)).endObject();
             }
-            json.endArray().endObject();
+            json.endArray();
+            if (routine.weekdays != 0) json.name("weekdays").value(routine.weekdays);
+            json.endObject();
         }
         json.endArray().endObject();
         json.flush();
@@ -61,6 +63,11 @@ final class RoutineBackup {
                     routine.tasks.add(new RoutineStore.Task(name, milliseconds, color));
                 }
                 json.endArray();
+                if (json.hasNext()) {
+                    if (!"weekdays".equals(json.nextName())) throw invalid();
+                    routine.weekdays = json.nextInt();
+                    if (routine.weekdays < 0 || routine.weekdays > 127) throw invalid();
+                }
                 json.endObject();
                 if (routine.tasks.isEmpty()) throw invalid();
                 routines.add(routine);
@@ -85,5 +92,3 @@ final class RoutineBackup {
         return new IOException("Choose a valid LifeCheck routine backup.");
     }
 }
-
-

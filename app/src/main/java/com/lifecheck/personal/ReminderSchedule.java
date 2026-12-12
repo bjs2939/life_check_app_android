@@ -6,6 +6,13 @@ final class ReminderSchedule {
     static final int WEEKDAYS = 0b0011111;
     static final int EVERY_DAY = 0b1111111;
 
+    static int upcomingDay(int weekdays, int today) {
+        for (int offset = 0; offset < 7; offset++) {
+            if ((weekdays & 1 << ((today + offset) % 7)) != 0) return offset;
+        }
+        return 7;
+    }
+
     static long next(long now, int hour, int minute, int days) {
         Calendar date = Calendar.getInstance();
         date.setTimeInMillis(now);

@@ -2,7 +2,7 @@
 
 LifeCheck is a personal Android routine timer. Create an ordered list of tasks with durations in seconds, then tap **Start**. The timer advances when each task expires. **Back** restarts the previous task in place. **Pause ||** pauses the timer, and **Next** moves on without marking the task complete.
 
-- The timer’s **⋯** menu contains **TX2** and **TX.75**. They scale the current countdown and save the scaled task duration, within the 3-second and 24-hour limits.
+- The active timer has **TX.75** and **TX2** on either side of **⋯**. They scale the current countdown and save the scaled task duration, within the 3-second and 24-hour limits.
 - **Reduce all by 5%** on a routine card saves shorter durations for that routine. Reductions round up to the next tenth of a second and have a three-second minimum. **Undo last 5% reduction** restores the prior durations from the last reduction made in this version. New tasks start at 90 seconds.
 - **Add next task** inserts a task immediately after the current one.
 - Move controls change the order for the current run. Edits saved through the routine editor apply to future runs. Saved routines, current run state, and events live in an on-device SQLite database.
@@ -31,6 +31,14 @@ During playback, **Edit routine** opens the whole routine at the active task. **
 The timer menu offers **Go to task**, **Edit task name**, **Delete task**, and **Move __ << / Move __ >>** for moves of several positions. A forward move sends the active task later in the run and switches to the next task. A backward move follows the active task. The color picker has six basic colors and 48 additional shades. Editor cards are tinted to match the selected task color.
 
 From **⋯ → Notes**, delete one note, select a routine section, or select all. Bulk deletion asks for confirmation. Voice playback targets a 12 dB boost where supported and requests temporary Android audio ducking while speaking.
+
+## Routine days and reminders
+
+Set **Routine days** in the editor. The home screen shows routines by their next assigned weekday, starting today. Routines without days come last. Routines due on the same day use their existing order.
+
+Open **Reminders & Affirmations** from the home menu to create an independent reminder with five adjustable alerts. It can run once, daily, on weekdays, weekly, or monthly. Alerts stay in the notification tray when LifeCheck opens and can mirror to a paired Wear OS watch when its notification settings allow LifeCheck.
+
+During playback, **View Notes** keeps the timer running. **R7-This Routine** inserts at a random spot in the current routine. The timer previews the next two tasks when available.
 
 ## Routine notifications and preferences
 

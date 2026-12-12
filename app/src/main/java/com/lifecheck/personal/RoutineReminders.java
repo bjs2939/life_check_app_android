@@ -20,6 +20,10 @@ public final class RoutineReminders extends BroadcastReceiver {
     private static final String CHANNEL = "routine_reminders";
 
     @Override public void onReceive(Context context, Intent intent) {
+        if (LifeCheckReminders.FIRE.equals(intent.getAction())) {
+            LifeCheckReminders.fire(context, intent);
+            return;
+        }
         if (AffirmationReminder.FIRE.equals(intent.getAction())) {
             AffirmationReminder.fire(context);
             return;
@@ -41,6 +45,7 @@ public final class RoutineReminders extends BroadcastReceiver {
     static void scheduleAll(Context context, RoutineStore store) {
         for (RoutineStore.Reminder reminder : store.reminders()) schedule(context, reminder);
         AffirmationReminder.schedule(context);
+        LifeCheckReminders.scheduleAll(context);
     }
 
     static boolean exactAllowed(Context context) {

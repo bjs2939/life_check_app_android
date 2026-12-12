@@ -14,6 +14,24 @@ final class RunAudio {
     static final int COMPLETION_AUDIO_MS = 650;
     private final TextToSpeech speech;
     private int volume = 100;
+    private final android.content.SharedPreferences settings;
+
+    boolean enabled(String key) {
+        return settings.getBoolean(key, true);
+    }
+
+    void setEnabled(String key, boolean enabled) {
+        settings.edit().putBoolean(key, enabled).apply();
+        if (enabled) return;
+        switch (key) {
+            case "voice": stopVoice(); break;
+            case "beeps":
+                if (tones != null && playback != 0) tones.stop(playback);
+                break;
+            case "duck": releaseVoiceFocus(); break;
+            default: break;
+        }
+    }
     private final AudioManager audioManager;
     private final AudioFocusRequest duckRequest;
     private boolean holdsAudioFocus;
@@ -41,6 +59,7 @@ final class RunAudio {
     private int requestNumber;
 
     RunAudio(Context context) {
+        settings = context.getSharedPreferences("playback_settings", Context.MODE_PRIVATE);
         cache = context.getCacheDir();
         audioManager = context.getSystemService(AudioManager.class);
         duckRequest = Build.VERSION.SDK_INT >= 26 ? new AudioFocusRequest.Builder(
@@ -111,7 +130,7 @@ final class RunAudio {
     }
 
     void announce(String task) {
-        if (volume == 0) return;
+        if (volume == 0 || !enabled("voice")) return;
         pending = task;
         if (!ready) return;
         pending = null;
@@ -191,7 +210,7 @@ final class RunAudio {
     }
 
     private void requestVoiceFocus() {
-        if (holdsAudioFocus || audioManager == null) return;
+        if (!enabled("duck") || holdsAudioFocus || audioManager == null) return;
         int result = Build.VERSION.SDK_INT >= 26 ? audioManager.requestAudioFocus(duckRequest)
                 : audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC,
                         AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
@@ -239,7 +258,7 @@ final class RunAudio {
     }
 
     private void play(int sound) {
-        if (tones != null && volume > 0) {
+        if (enabled("beeps") && tones != null && volume > 0) {
             float level = volume / 100f;
             playback = tones.play(sound, level, level, 1, 0, 1f);
         }
