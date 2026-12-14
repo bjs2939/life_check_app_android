@@ -21,6 +21,7 @@ public final class RoutinePlaybackService extends Service {
     private static RoutinePlaybackService instance;
     private static RoutineRun current;
     private static boolean activityVisible;
+    private static boolean appForeground;
     private static boolean startPending;
     private static RunAudio audio;
     private static int audioUsers;
@@ -55,6 +56,11 @@ public final class RoutinePlaybackService extends Service {
 
     static RoutineRun current() {
         return current;
+    }
+
+    static void setAppForeground(Context context, boolean foreground) {
+        appForeground = foreground;
+        if (foreground) TaskChangeBanner.clear(context);
     }
 
     static void setActivityVisible(boolean visible) {
@@ -133,6 +139,7 @@ public final class RoutinePlaybackService extends Service {
         handler.removeCallbacks(tick);
         handler.removeCallbacks(stopIfIdle);
         if (current == null) {
+            TaskChangeBanner.clear(this);
             handler.postDelayed(stopIfIdle, RunAudio.COMPLETION_AUDIO_MS);
         } else if (!activityVisible && !current.paused) {
             updateWakeLock(SystemClock.elapsedRealtime());
@@ -149,6 +156,7 @@ public final class RoutinePlaybackService extends Service {
             return;
         }
         long now = SystemClock.elapsedRealtime();
+        int initial = run.index;
         while (run.deadline <= now) {
             long due = run.deadline;
             run.zeroCue(output, now, due);
@@ -162,6 +170,7 @@ public final class RoutinePlaybackService extends Service {
             }
             run.checkpoint(this, store, "Timer finished", task, timestamp, false);
         }
+        if (!appForeground && run.index != initial) TaskChangeBanner.show(this, run);
         updateWakeLock(now);
         run.cue(output, now);
         long left = run.deadline - now;
@@ -177,6 +186,7 @@ public final class RoutinePlaybackService extends Service {
             org.json.JSONObject request = WatchLink.request(data);
             RoutineRun run = current;
             long now = SystemClock.elapsedRealtime();
+            int initial = run == null ? -1 : run.index;
             if (WatchLink.matches(run, request) && (run.paused || run.deadline > now)) {
                 String action = null;
                 String task = run.currentTask().name;
@@ -216,6 +226,7 @@ public final class RoutinePlaybackService extends Service {
                     updateOwner();
                 }
             }
+            if (!appForeground && current != null && current.index != initial) TaskChangeBanner.show(this, current);
             WatchLink.sendState(watchMessages, node, request, current, store);
         } catch (org.json.JSONException ignored) {
             // Ignore messages outside the watch protocol.

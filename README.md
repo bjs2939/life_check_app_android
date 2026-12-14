@@ -40,6 +40,10 @@ Open **Reminders & Affirmations** from the home menu to create an independent re
 
 During playback, **View Notes** keeps the timer running. **R7-This Routine** inserts at a random spot in the current routine. The timer previews the next two tasks when available.
 
+The timer menu also has **Refactor**. Select multiple tasks to move them directly ahead of the current task for this run. They keep their relative order. The interrupted task starts at its full configured duration when reached again.
+
+LifeCheck posts a task-change banner when the timer advances while another app is open. Allow notifications and keep the **Routine task changes** category enabled for banners.
+
 ## Routine notifications and preferences
 
 From the top-right **⋯** menu, choose **Routine notifications → Add reminder**. Pick a routine, time, and days. Weekdays are preselected. Enable LifeCheck notifications and allow exact alarms for precise timing. Tap **Start routine** on the notification to open its timer. Android sound and Do Not Disturb settings govern how the reminder sounds.

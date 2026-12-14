@@ -199,6 +199,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        RoutinePlaybackService.setAppForeground(this, true);
         watchMessages.addListener(watchListener);
         resumed = true;
         boolean allowed = RoutineReminders.exactAllowed(this);
@@ -229,6 +230,7 @@ public class MainActivity extends Activity {
         watchMessages.removeListener(watchListener);
         resumed = false;
         handler.removeCallbacksAndMessages(null);
+        RoutinePlaybackService.setAppForeground(this, false);
         RoutinePlaybackService.setActivityVisible(false);
         super.onPause();
     }
@@ -1701,6 +1703,7 @@ public class MainActivity extends Activity {
                 new TimerOption("Move __ >>", () -> moveTaskByCount(1), true),
                 new TimerOption("R7", this::createR7Task, false),
                 new TimerOption("R7-This Routine", () -> createR7Task(true), false),
+                new TimerOption("Refactor", this::refactorTasks, false),
                 new TimerOption("Settings", this::playbackSettings, false),
                 new TimerOption("Split Task", this::splitRunningTask, true),
                 new TimerOption("View Notes", this::viewRunNotes, false)
@@ -1726,6 +1729,9 @@ public class MainActivity extends Activity {
         playbackSwitch(options, "Speak task names", "voice");
         playbackSwitch(options, "Countdown beeps and finish chime", "beeps");
         playbackSwitch(options, "Lower other audio while speaking", "duck");
+        if (!getSystemService(android.app.NotificationManager.class).areNotificationsEnabled()) {
+            button(options, "Enable task notifications", this::enableNotifications);
+        }
         new AlertDialog.Builder(this).setTitle("Settings").setView(options)
                 .setPositiveButton("Done", null).show();
     }
@@ -1872,6 +1878,80 @@ public class MainActivity extends Activity {
             checkpoint(null, null, System.currentTimeMillis(), false);
             runner();
         }
+    }
+
+    private void refactorTasks() {
+        if (run == null || !stillCurrent(run, run.index)) return;
+        if (run.tasks.size() < 2) {
+            message("There are no other tasks to move.");
+            return;
+        }
+        RoutineRun owner = run;
+        boolean wasPaused = owner.paused;
+        owner.remaining = Math.max(1, timeLeft());
+        owner.paused = true;
+        checkpoint(null, null, System.currentTimeMillis(), false);
+        runner();
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(16), dp(4), dp(16), dp(8));
+        EditText query = field(content, "Find tasks", "", false);
+        ScrollView results = new ScrollView(this);
+        content.addView(results, new LinearLayout.LayoutParams(-1, dp(290)));
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        results.addView(rows);
+        List<android.widget.CheckBox> boxes = new ArrayList<>();
+        List<RoutineStore.Task> tasks = new ArrayList<>();
+        for (int i = 0; i < owner.tasks.size(); i++) {
+            if (i == owner.index) continue;
+            RoutineStore.Task task = owner.tasks.get(i);
+            android.widget.CheckBox box = new android.widget.CheckBox(this);
+            box.setText((i + 1) + ". " + task.name);
+            box.setTextColor(ink);
+            box.setMinHeight(dp(44));
+            rows.addView(box);
+            boxes.add(box);
+            tasks.add(task);
+        }
+        query.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void afterTextChanged(Editable text) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                String normalized = TaskSearch.normalize(text.toString());
+                String[] words = normalized.isEmpty() ? new String[0] : normalized.split(" ");
+                for (int i = 0; i < boxes.size(); i++) {
+                    boolean matches = words.length == 0 || TaskSearch.matches(tasks.get(i).name, words);
+                    boxes.get(i).setVisibility(matches ? android.view.View.VISIBLE : android.view.View.GONE);
+                }
+            }
+        });
+
+        boolean[] applied = {false};
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Refactor")
+                .setMessage("Move selected tasks ahead of the current task in this run.")
+                .setView(content).setNegativeButton("Cancel", null).setPositiveButton("Refactor", null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            java.util.Set<RoutineStore.Task> selected = new java.util.HashSet<>();
+            for (int i = 0; i < boxes.size(); i++) if (boxes.get(i).isChecked()) selected.add(tasks.get(i));
+            if (selected.isEmpty()) {
+                message("Select at least one task.");
+                return;
+            }
+            if (run == owner && owner.refactor(selected, SystemClock.elapsedRealtime())) {
+                applied[0] = true;
+                owner.paused = wasPaused;
+                audio.silence();
+                checkpoint("Refactored current run", currentTask().name, System.currentTimeMillis(), false);
+                runner();
+            }
+            dialog.dismiss();
+        }));
+        dialog.setOnDismissListener(ignored -> {
+            if (!applied[0]) finishTaskPicker(owner, wasPaused, -1);
+        });
+        dialog.show();
     }
 
     private void jumpToTask(int index, String action) {

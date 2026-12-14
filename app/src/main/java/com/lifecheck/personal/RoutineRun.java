@@ -85,6 +85,27 @@ final class RoutineRun {
         }
     }
 
+    boolean refactor(java.util.Set<RoutineStore.Task> selected, long now) {
+        List<RoutineStore.Task> moved = new ArrayList<>();
+        RoutineStore.Task active = currentTask();
+        int insertion = index;
+        for (int i = 0; i < tasks.size(); i++) {
+            RoutineStore.Task task = tasks.get(i);
+            if (task != active && selected.contains(task)) {
+                moved.add(task);
+                if (i < index) insertion--;
+            }
+        }
+        if (moved.isEmpty()) return false;
+        tasks.removeAll(moved);
+        tasks.addAll(insertion, moved);
+        index = insertion;
+        announcedIndex = -1;
+        remaining = currentTask().durationMs;
+        deadline = now + remaining;
+        return true;
+    }
+
     boolean moveActiveTask(int shift, long now) {
         int destination = index + shift;
         if (shift == 0 || destination < 0 || destination >= tasks.size()) return false;
