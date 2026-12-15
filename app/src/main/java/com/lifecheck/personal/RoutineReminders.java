@@ -25,7 +25,7 @@ public final class RoutineReminders extends BroadcastReceiver {
             return;
         }
         if (AffirmationReminder.FIRE.equals(intent.getAction())) {
-            AffirmationReminder.fire(context);
+            LifeCheckReminders.migrateDailyAffirmation(context);
             return;
         }
         try (RoutineStore store = new RoutineStore(context)) {
@@ -44,7 +44,7 @@ public final class RoutineReminders extends BroadcastReceiver {
 
     static void scheduleAll(Context context, RoutineStore store) {
         for (RoutineStore.Reminder reminder : store.reminders()) schedule(context, reminder);
-        AffirmationReminder.schedule(context);
+        LifeCheckReminders.migrateDailyAffirmation(context);
         LifeCheckReminders.scheduleAll(context);
     }
 

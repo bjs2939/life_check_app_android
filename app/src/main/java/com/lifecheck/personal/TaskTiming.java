@@ -59,17 +59,21 @@ final class TaskTiming {
     }
 
     static String incrementReps(String name) {
+        return changeReps(name, false);
+    }
+
+    static String halfReps(String name) {
+        return changeReps(name, true);
+    }
+
+    private static String changeReps(String name, boolean half) {
         Matcher matches = REPS.matcher(name);
         StringBuffer updated = new StringBuffer();
         while (matches.find()) {
             String digits = matches.group();
             int value = Integer.parseInt(digits);
-            matches.appendReplacement(updated, String.format(Locale.ROOT, "%0" + digits.length() + "d", value + 1));
+            matches.appendReplacement(updated, String.format(Locale.ROOT, "%0" + digits.length() + "d", half ? value / 2 : value + 1));
         }
         return matches.appendTail(updated).toString();
     }
 }
-
-
-
-

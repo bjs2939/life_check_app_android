@@ -16,6 +16,8 @@ Build the APK using the instructions below, then copy `LifeCheck.apk` to your ph
 
 ## Task editing and live moves
 
+Tap a task name to expand its editing fields. Only one task is expanded at a time, and edits remain in the draft as you move between tasks.
+
 Use a task’s **⋯** menu to insert above or below it, split it into two tasks, or hold its **═** handle to reorder it. Keep your finger near the top or bottom edge to scroll while dragging. The line marks the drop position. The routine’s **Increment reps** menu option increments numbers like `_9_` and `_012_` in task names.
 
 In the editor, **+** and **Add task above/below** focus the new task name and open the keyboard. Use the right-side arrows or drag the scrollbar to navigate. Cancel and Android Back ask before discarding changes.
@@ -36,23 +38,21 @@ From **⋯ → Notes**, delete one note, select a routine section, or select all
 
 Set **Routine days** in the editor. The home screen shows routines by their next assigned weekday, starting today. Routines without days come last. Routines due on the same day use their existing order.
 
-Open **Reminders & Affirmations** from the home menu to create an independent reminder with five adjustable alerts. It can run once, daily, on weekdays, weekly, or monthly. Alerts stay in the notification tray when LifeCheck opens and can mirror to a paired Wear OS watch when its notification settings allow LifeCheck.
+Open **Reminders & Affirmations** from the home or active timer menu to create an independent reminder with five adjustable alerts. It can run once, daily, on weekdays, weekly, or monthly. Alerts stay in the notification tray when LifeCheck opens and can mirror to a paired Wear OS watch when its notification settings allow LifeCheck.
 
 During playback, **View Notes** keeps the timer running. **R7-This Routine** inserts at a random spot in the current routine. The timer previews the next two tasks when available.
 
-The timer menu also has **Refactor**. Select multiple tasks to move them directly ahead of the current task for this run. They keep their relative order. The interrupted task starts at its full configured duration when reached again.
+The timer menu has **Half-Rep** to round rep counts down to half their value, and **Refactor**. Select multiple tasks to move them directly ahead of the current task for this run. They keep their relative order. The interrupted task starts at its full configured duration when reached again.
 
 LifeCheck posts a task-change banner when the timer advances while another app is open. Allow notifications and keep the **Routine task changes** category enabled for banners.
+
+Use **Level Up** on a routine card menu or the run summary to reduce durations by 5% and increment rep counts in one save.
 
 ## Routine notifications and preferences
 
 From the top-right **⋯** menu, choose **Routine notifications → Add reminder**. Pick a routine, time, and days. Weekdays are preselected. Enable LifeCheck notifications and allow exact alarms for precise timing. Tap **Start routine** on the notification to open its timer. Android sound and Do Not Disturb settings govern how the reminder sounds.
 
 The same menu lets you switch theme, arrange routines by dragging, and set automatic task colors by keyword. New tasks start with a randomly selected color. An auto color rule can replace it as you type a matching task name. Use **Apply to saved routines** to recolor matching existing tasks.
-
-## Affirmation reminders
-
-Open the main **⋯** menu and choose **Affirmation reminders**. Write an affirmation, pick a daily time, enable the reminder and save. **Send test notification** previews it immediately. Phone notification and exact-alarm settings also apply to affirmation reminders.
 
 ## Back up routines and update
 

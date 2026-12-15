@@ -61,7 +61,8 @@ final class LifeCheckReminders {
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject row = rows.getJSONObject(i);
                 JSONArray offsets = row.getJSONArray("leads");
-                int[] leads = new int[5];
+                if (offsets.length() == 0 || offsets.length() > 5) continue;
+                int[] leads = new int[offsets.length()];
                 for (int j = 0; j < leads.length; j++) leads[j] = offsets.getInt(j);
                 reminders.add(new Reminder(row.getString("id"), row.getString("title"), row.getString("message"),
                         row.getInt("year"), row.getInt("month"), row.getInt("day"), row.getInt("hour"),
@@ -118,6 +119,27 @@ final class LifeCheckReminders {
         prefs(context).edit().putString("reminders", rows.toString()).apply();
     }
 
+    static void migrateDailyAffirmation(Context context) {
+        SharedPreferences legacy = AffirmationReminder.settings(context);
+        if (!legacy.getBoolean("enabled", false)) return;
+        String text = legacy.getString("message", "").trim();
+        if (!text.isEmpty()) {
+            java.util.Calendar today = java.util.Calendar.getInstance();
+            boolean alreadyMoved = false;
+            for (Reminder reminder : list(context)) {
+                if ("legacy-daily-affirmation".equals(reminder.id)) alreadyMoved = true;
+            }
+            if (!alreadyMoved) {
+                save(context, new Reminder("legacy-daily-affirmation", "Daily affirmation", text,
+                        today.get(java.util.Calendar.YEAR), today.get(java.util.Calendar.MONTH),
+                        today.get(java.util.Calendar.DAY_OF_MONTH), legacy.getInt("hour", 8),
+                        legacy.getInt("minute", 0), 1, new int[]{0}));
+            }
+        }
+        legacy.edit().putBoolean("enabled", false).apply();
+        AffirmationReminder.schedule(context);
+    }
+
     static void scheduleAll(Context context) {
         for (Reminder reminder : list(context)) schedule(context, reminder);
     }
@@ -151,7 +173,7 @@ final class LifeCheckReminders {
         if (time < 0 || slot < 0 || slot >= 5) return;
         for (Reminder reminder : list(context)) {
             if (!reminder.id.equals(intent.getStringExtra("id"))
-                    || !reminder.revision.equals(intent.getStringExtra("revision"))) continue;
+                    || !reminder.revision.equals(intent.getStringExtra("revision")) || slot >= reminder.leads.length) continue;
             scheduleSlot(context, reminder, slot);
             notify(context, reminder, slot, time);
             return;
