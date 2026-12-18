@@ -9,6 +9,11 @@ final class ReminderOccurrence {
 
     static long nextAlert(long now, int year, int month, int day, int hour, int minute,
             int repeat, int leadMinutes) {
+        return nextAlert(now, year, month, day, hour, minute, repeat, leadMinutes, 0);
+    }
+
+    static long nextAlert(long now, int year, int month, int day, int hour, int minute,
+            int repeat, int leadMinutes, int repeatLimit) {
         long lead = 60000L * leadMinutes;
         Calendar anchor = Calendar.getInstance();
         anchor.clear();
@@ -32,9 +37,37 @@ final class ReminderOccurrence {
                     || (repeat == 4 && candidate.get(Calendar.DAY_OF_MONTH)
                         == Math.min(day, candidate.getActualMaximum(Calendar.DAY_OF_MONTH)));
             long amount = candidate.getTimeInMillis() - lead;
-            if (matches && amount > now && candidate.getTimeInMillis() >= anchor.getTimeInMillis()) return amount;
+            if (matches && amount > now && candidate.getTimeInMillis() >= anchor.getTimeInMillis()) {
+                if (repeatLimit > 0 && occurrenceNumber(anchor, candidate, repeat) > repeatLimit) return -1;
+                return amount;
+            }
             date.add(Calendar.DAY_OF_MONTH, 1);
         }
         return -1;
+    }
+
+    private static long occurrenceNumber(Calendar anchor, Calendar candidate, int repeat) {
+        if (repeat == 4) return (candidate.get(Calendar.YEAR) - (long) anchor.get(Calendar.YEAR)) * 12
+                + candidate.get(Calendar.MONTH) - anchor.get(Calendar.MONTH) + 1;
+        long days = dayNumber(candidate) - dayNumber(anchor);
+        if (repeat == 3) return days / 7 + 1;
+        if (repeat == 2) {
+            long wholeWeeks = days / 7;
+            long count = wholeWeeks * 5;
+            int weekday = anchor.get(Calendar.DAY_OF_WEEK);
+            for (int i = 0; i <= days % 7; i++) {
+                int day = (weekday - 1 + i) % 7 + 1;
+                if (day != Calendar.SATURDAY && day != Calendar.SUNDAY) count++;
+            }
+            return count;
+        }
+        return days + 1;
+    }
+
+    private static long dayNumber(Calendar date) {
+        Calendar utc = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+        utc.clear();
+        utc.set(date.get(Calendar.YEAR), date.get(Calendar.MONTH), date.get(Calendar.DAY_OF_MONTH));
+        return utc.getTimeInMillis() / 86400000L;
     }
 }

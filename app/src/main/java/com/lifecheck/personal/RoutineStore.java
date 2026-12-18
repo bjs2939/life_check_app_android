@@ -44,6 +44,8 @@ final class RoutineStore extends SQLiteOpenHelper {
         long id;
         String name;
         int weekdays;
+        java.math.BigInteger phase;
+        int expectedStart = -1;
         final List<Task> tasks = new ArrayList<>();
 
         Routine(long id, String name) {
@@ -53,7 +55,7 @@ final class RoutineStore extends SQLiteOpenHelper {
     }
 
     RoutineStore(Context context) {
-        super(context, "lifecheck.db", null, 6);
+        super(context, "lifecheck.db", null, 8);
     }
 
     @Override public void onConfigure(SQLiteDatabase db) {
@@ -61,7 +63,7 @@ final class RoutineStore extends SQLiteOpenHelper {
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE routine (id INTEGER PRIMARY KEY, name TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, weekdays INTEGER NOT NULL DEFAULT 0)");
+        db.execSQL("CREATE TABLE routine (id INTEGER PRIMARY KEY, name TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, weekdays INTEGER NOT NULL DEFAULT 0, expected_start INTEGER NOT NULL DEFAULT -1, phase TEXT)");
         createTasks(db, "task");
         db.execSQL("CREATE TABLE event (id INTEGER PRIMARY KEY, happened_at INTEGER NOT NULL,"
                 + " routine TEXT NOT NULL, action TEXT NOT NULL, task TEXT,"
@@ -90,6 +92,8 @@ final class RoutineStore extends SQLiteOpenHelper {
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        if (oldVersion < 8) db.execSQL("ALTER TABLE routine ADD COLUMN phase TEXT");
+        if (oldVersion < 7) db.execSQL("ALTER TABLE routine ADD COLUMN expected_start INTEGER NOT NULL DEFAULT -1");
         if (oldVersion < 6) db.execSQL("ALTER TABLE routine ADD COLUMN weekdays INTEGER NOT NULL DEFAULT 0");
         if (oldVersion < 5) createNotes(db);
         if (oldVersion < 3) {
@@ -136,16 +140,16 @@ final class RoutineStore extends SQLiteOpenHelper {
     List<Routine> list() {
         List<Routine> routines = new ArrayList<>();
         try (Cursor rows = getReadableDatabase().rawQuery(
-                "SELECT id, name, weekdays FROM routine ORDER BY sort_order = 0, sort_order, name COLLATE NOCASE, id", null)) {
-            while (rows.moveToNext()) routines.add(read(rows.getLong(0), rows.getString(1), rows.getInt(2)));
+                "SELECT id, name, weekdays, expected_start, phase FROM routine ORDER BY sort_order = 0, sort_order, name COLLATE NOCASE, id", null)) {
+            while (rows.moveToNext()) routines.add(read(rows.getLong(0), rows.getString(1), rows.getInt(2), rows.getInt(3), rows.getString(4)));
         }
         return routines;
     }
 
     Routine find(long id) {
-        try (Cursor row = getReadableDatabase().rawQuery("SELECT name, weekdays FROM routine WHERE id = ?",
+        try (Cursor row = getReadableDatabase().rawQuery("SELECT name, weekdays, expected_start, phase FROM routine WHERE id = ?",
                 new String[]{Long.toString(id)})) {
-            return row.moveToFirst() ? read(id, row.getString(0), row.getInt(1)) : null;
+            return row.moveToFirst() ? read(id, row.getString(0), row.getInt(1), row.getInt(2), row.getString(3)) : null;
         }
     }
 
@@ -212,9 +216,11 @@ final class RoutineStore extends SQLiteOpenHelper {
         getWritableDatabase().delete("reminder", "id = ?", new String[]{Long.toString(id)});
     }
 
-    private Routine read(long id, String name, int weekdays) {
+    private Routine read(long id, String name, int weekdays, int expectedStart, String phase) {
         Routine routine = new Routine(id, name);
         routine.weekdays = weekdays;
+        routine.expectedStart = expectedStart;
+        if (phase != null) routine.phase = new java.math.BigInteger(phase);
         try (Cursor rows = getReadableDatabase().rawQuery(
                 "SELECT name, duration_ms, color, undo_ms FROM task WHERE routine_id = ? ORDER BY position",
                 new String[]{Long.toString(id)})) {
@@ -230,6 +236,8 @@ final class RoutineStore extends SQLiteOpenHelper {
             ContentValues values = new ContentValues();
             values.put("name", routine.name);
             values.put("weekdays", routine.weekdays);
+            values.put("expected_start", routine.expectedStart);
+            values.put("phase", routine.phase == null ? null : routine.phase.toString());
             long id = routine.id;
             if (id == 0) {
                 id = db.insertOrThrow("routine", null, values);
@@ -280,6 +288,7 @@ final class RoutineStore extends SQLiteOpenHelper {
         List<Object> contents = new ArrayList<>();
         contents.add(routine.name);
         contents.add(routine.weekdays);
+        contents.add(routine.phase);
         for (Task task : routine.tasks) {
             contents.add(task.name);
             contents.add(task.durationMs);
@@ -327,8 +336,27 @@ final class RoutineStore extends SQLiteOpenHelper {
         }
     }
 
-    Cursor history() {
+    void saveLevelUp(Routine routine, String details) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            save(routine);
+            ContentValues event = new ContentValues();
+            event.put("happened_at", System.currentTimeMillis());
+            event.put("routine", routine.name);
+            event.put("action", "Level Up");
+            event.put("task", details);
+            db.insertOrThrow("event", null, event);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    Cursor history(boolean levelUps) {
+        String filter = levelUps ? " WHERE action = ?" : "";
         return getReadableDatabase().rawQuery(
-                "SELECT happened_at, routine, action, task FROM event ORDER BY id DESC LIMIT 150", null);
+                "SELECT happened_at, routine, action, task FROM event" + filter + " ORDER BY id DESC LIMIT 150",
+                levelUps ? new String[]{"Level Up"} : null);
     }
 }

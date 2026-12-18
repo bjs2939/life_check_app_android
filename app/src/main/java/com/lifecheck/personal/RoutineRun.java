@@ -21,6 +21,7 @@ final class RoutineRun {
     long deadline;
     long remaining;
     boolean paused;
+    int volume = 100;
 
     void linkInOrder() {
         savedPositions.clear();
@@ -42,7 +43,6 @@ final class RoutineRun {
 
     void cue(RunAudio audio, long now) {
         if (announcedIndex != index) {
-            audio.setVolume(100);
             announcedIndex = index;
             lastBeep = 4;
             announceAt = Math.max(now, zeroToneUntil);
@@ -159,6 +159,7 @@ final class RoutineRun {
                 json.put("index", index);
                 json.put("sequence", sequence + 1);
                 json.put("paused", paused);
+                json.put("volume", volume);
                 json.put("remaining", remaining);
                 json.put("taskMilliseconds", true);
                 json.put("deadline", deadline);
@@ -191,6 +192,7 @@ final class RoutineRun {
         restored.index = json.getInt("index");
         restored.sequence = json.getInt("sequence");
         restored.paused = json.getBoolean("paused");
+        restored.volume = Math.max(0, Math.min(100, json.optInt("volume", 100)));
         restored.remaining = json.getLong("remaining");
         long elapsed = SystemClock.elapsedRealtime();
         restored.deadline = json.getLong("deadline");

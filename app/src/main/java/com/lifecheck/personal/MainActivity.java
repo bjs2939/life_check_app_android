@@ -18,6 +18,7 @@ import android.text.InputType;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -100,7 +101,11 @@ public class MainActivity extends Activity {
     private boolean editingRun;
     private boolean editingOtherRoutine;
     private boolean viewingRunUtility;
+    private Button activeRunBanner;
+    private final Runnable refreshRunBanner = this::updateRunBanner;
     private int editorWeekdays;
+    private EditText editorPhase;
+    private int editorExpectedStart;
     private boolean pausedBeforeEdit;
     private String screen = "home";
 
@@ -126,7 +131,7 @@ public class MainActivity extends Activity {
             restoreRun();
             RoutinePlaybackService.publish(run);
         }
-        if (run == null) home();
+        if (run == null || (saved != null && saved.getBoolean("showMainMenu"))) home();
         else {
             settle();
             if (run != null) runner();
@@ -137,39 +142,53 @@ public class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        handleReminder(intent);
+        if (RoutinePlaybackService.OPEN_TIMER.equals(intent.getAction())) openActiveTimer();
+        else handleReminder(intent);
     }
 
     private void handleReminder(Intent intent) {
-        if (!RoutineReminders.START.equals(intent.getAction())) return;
+        boolean expected = RoutineReminders.START_EXPECTED.equals(intent.getAction());
+        if (!expected && !RoutineReminders.START.equals(intent.getAction())) return;
         long id = intent.getLongExtra(RoutineReminders.ID, -1);
         intent.removeExtra(RoutineReminders.ID);
-        RoutineStore.Reminder reminder = store.reminder(id);
-        if (reminder == null) return;
+        RoutineStore.Reminder reminder = expected ? null : store.reminder(id);
+        if (!expected && reminder == null) return;
         android.app.NotificationManager manager = getSystemService(android.app.NotificationManager.class);
-        manager.cancel(Long.toString(id), 1);
-        RoutineStore.Routine routine = store.find(reminder.routineId);
-        if (routine == null) return;
-        settle();
-        if (run == null) {
+        manager.cancel(expected ? RoutineReminders.expectedTag(id) : Long.toString(id), 1);
+        RoutineStore.Routine routine = store.find(expected ? id : reminder.routineId);
+        if (routine == null || (expected && routine.expectedStart < 0)) return;
+        RoutineRun active = RoutinePlaybackService.current();
+        if (expected && active != null && active.routineId == routine.id) openActiveTimer();
+        else requestRoutineStart(routine);
+    }
+
+    private void requestRoutineStart(RoutineStore.Routine routine) {
+        if (routine.tasks.isEmpty()) return;
+        RoutineRun active = RoutinePlaybackService.current();
+        if (active == null) {
             start(routine);
-        } else {
-            new AlertDialog.Builder(this).setTitle("Start " + routine.name + "?")
-                    .setMessage("This will end your current run.")
-                    .setNegativeButton("Keep current run", null)
-                    .setPositiveButton("Start", (dialog, which) -> {
-                        settle();
-                        if (run != null) {
-                            audio.silence();
-                            finish(null, null, System.currentTimeMillis(), "Ended early");
-                        }
-                        start(routine);
-                    }).show();
+            return;
         }
+        new AlertDialog.Builder(this).setTitle("Start " + routine.name + "?")
+                .setMessage("This will end " + active.name + " and start a new run.")
+                .setNegativeButton("Keep current run", null)
+                .setPositiveButton("Start", (dialog, which) -> {
+                    run = RoutinePlaybackService.current();
+                    if (run != null && run != active) {
+                        requestRoutineStart(routine);
+                        return;
+                    }
+                    if (run != null) {
+                        audio.silence();
+                        finish(null, null, System.currentTimeMillis(), "Ended early");
+                    }
+                    start(routine);
+                }).show();
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
+        out.putBoolean("showMainMenu", "home".equals(screen));
         if (exportRoutine == null) return;
         out.putString("exportName", exportRoutine.name);
         ArrayList<String> names = new ArrayList<>();
@@ -202,6 +221,7 @@ public class MainActivity extends Activity {
         RoutinePlaybackService.setAppForeground(this, true);
         watchMessages.addListener(watchListener);
         resumed = true;
+        LifeCheckReminders.scheduleAll(this);
         boolean allowed = RoutineReminders.exactAllowed(this);
         if (allowed != exactAlarms) {
             exactAlarms = allowed;
@@ -209,7 +229,7 @@ public class MainActivity extends Activity {
             if ("reminders".equals(screen)) remindersScreen();
             else if ("lifeReminders".equals(screen)) lifeCheckRemindersScreen();
         }
-        RoutinePlaybackService.setActivityVisible(!editingOtherRoutine && !viewingRunUtility);
+        RoutinePlaybackService.setActivityVisible("run".equals(screen) || editingRun);
         RoutineRun active = RoutinePlaybackService.current();
         if (run != null && active == null && "run".equals(screen)) {
             String name = run.name;
@@ -225,6 +245,7 @@ public class MainActivity extends Activity {
                 else updateCountdown();
             }
         }
+        if ("home".equals(screen)) updateRunBanner();
     }
 
     @Override protected void onPause() {
@@ -252,6 +273,8 @@ public class MainActivity extends Activity {
     }
 
     private void frame(String destination, int background) {
+        handler.removeCallbacks(refreshRunBanner);
+        activeRunBanner = null;
         screen = destination;
         int bars = destination.equals("run") && readableText(background) == Color.WHITE ? background : ACCENT;
         getWindow().setStatusBarColor(bars);
@@ -331,6 +354,13 @@ public class MainActivity extends Activity {
 
     private void home() {
         frame("home", paper);
+        RoutinePlaybackService.setActivityVisible(false);
+        LinearLayout banner = new LinearLayout(this);
+        banner.setOrientation(LinearLayout.VERTICAL);
+        banner.setPadding(dp(18), dp(4), dp(18), 0);
+        root.addView(banner, 0, new LinearLayout.LayoutParams(-1, -2));
+        activeRunBanner = button(banner, "", this::openActiveTimer);
+        updateRunBanner();
         LinearLayout header = row(page);
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = text(header, "LifeCheck", 36, ink, true);
@@ -343,15 +373,16 @@ public class MainActivity extends Activity {
         LinearLayout actions = row(page);
         button(actions, "New routine", () -> editor(new RoutineStore.Routine(0, "")));
         button(actions, "Import CSV", this::importCsv);
-        button(page, "Run history", this::history);
+        button(page, "History", this::history);
         LinearLayout backup = row(page);
         button(backup, "Back up routines", this::backupRoutines);
         button(backup, "Restore routines", this::restoreRoutines);
 
         List<RoutineStore.Routine> routines = store.list();
         int today = (java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7;
-        java.util.Collections.sort(routines, (a, b) -> Integer.compare(
-                ReminderSchedule.upcomingDay(a.weekdays, today), ReminderSchedule.upcomingDay(b.weekdays, today)));
+        routines.sort(java.util.Comparator
+                .comparingInt((RoutineStore.Routine routine) -> ReminderSchedule.upcomingDay(routine.weekdays, today))
+                .thenComparing(routine -> routine.phase, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())));
         if (routines.isEmpty()) {
             text(page, "Build a routine from tasks and durations.", 16, muted, false);
             button(page, "Try a sample routine", () -> {
@@ -359,18 +390,22 @@ public class MainActivity extends Activity {
                 sample.tasks.add(new RoutineStore.Task("Get ready", 15000, RoutineStore.Task.DEFAULT_COLOR));
                 sample.tasks.add(new RoutineStore.Task("Focus", 30000, RoutineStore.Task.DEFAULT_COLOR));
                 sample.tasks.add(new RoutineStore.Task("Wrap up", 15000, RoutineStore.Task.DEFAULT_COLOR));
-                store.save(sample);
+                saveRoutine(sample);
                 home();
             });
         }
         for (RoutineStore.Routine routine : routines) {
             LinearLayout card = card();
             text(card, routine.name, 22, ink, true);
-            if (routine.weekdays != 0) text(card, reminderDays(routine.weekdays), 15, muted, false);
+            if (routine.weekdays != 0 || routine.phase != null) {
+                String schedule = routine.weekdays == 0 ? "Any day" : reminderDays(routine.weekdays);
+                if (routine.phase != null) schedule += " · Phase " + routine.phase;
+                text(card, schedule, 15, muted, false);
+            }
             long seconds = 0;
             for (RoutineStore.Task task : routine.tasks) seconds += task.durationMs;
             text(card, routine.tasks.size() + " tasks  ·  " + formatTime((seconds + 999) / 1000), 15, muted, false);
-            button(card, "Start", () -> start(routine));
+            button(card, "Start", () -> requestRoutineStart(routine));
             Button more = button(card, "⋯", () -> {});
             more.setContentDescription("Options for " + routine.name);
             more.setOnClickListener(view -> routineMenu(more, routine));
@@ -386,6 +421,7 @@ public class MainActivity extends Activity {
         menu.getMenu().add(0, 5, 4, "Notes");
         menu.getMenu().add(0, 7, 6, "R7");
         menu.getMenu().add(0, 8, 7, "Reminders & Affirmations");
+        menu.getMenu().add(0, 9, 8, "Add note");
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1:
@@ -398,6 +434,7 @@ public class MainActivity extends Activity {
                 case 5: notesScreen(); return true;
                 case 7: createR7Task(); return true;
                 case 8: lifeCheckRemindersScreen(); return true;
+                case 9: addNote("General", "Note"); return true;
                 default: return false;
             }
         });
@@ -408,6 +445,14 @@ public class MainActivity extends Activity {
         frame("lifeReminders", paper);
         text(page, "Reminders & Affirmations", 29, ink, true);
         button(page, "New reminder", () -> editLifeCheckReminder(null));
+        button(page, "Default notification times", this::editReminderDefaults);
+        button(page, "Send test notification", () -> {
+            if (LifeCheckReminders.notificationsAllowed(this)) LifeCheckReminders.testNotification(this);
+            else message("Enable LifeCheck and R&A notifications first.");
+        });
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            button(page, "Notification sound", this::openReminderSoundSettings);
+        }
         if (!getSystemService(android.app.NotificationManager.class).areNotificationsEnabled()) {
             button(page, "Enable notifications", this::enableNotifications);
         }
@@ -418,11 +463,17 @@ public class MainActivity extends Activity {
         }
         for (LifeCheckReminders.Reminder reminder : LifeCheckReminders.list(this)) {
             LinearLayout card = card();
-            text(card, reminder.title, 20, ink, true);
-            if (!reminder.message.isEmpty()) text(card, reminder.message, 16, ink, false);
+            text(card, reminder.message, 20, ink, true);
             text(card, calendarDate(reminder.year, reminder.month, reminder.day) + " · "
                     + reminderTime(reminder.hour, reminder.minute) + " · " + ReminderOccurrence.REPEAT[reminder.repeat],
                     15, muted, false);
+            if (reminder.repeat != 0) text(card, reminder.repeatLimit == 0 ? "Unlimited repeats" : "Repeat " + reminder.repeatLimit + " times", 14, muted, false);
+            long next = Long.MAX_VALUE;
+            for (int i = 0; i < reminder.leads.length; i++) {
+                long time = reminder.next(i, System.currentTimeMillis());
+                if (time > 0) next = Math.min(next, time);
+            }
+            text(card, next == Long.MAX_VALUE ? "No upcoming alerts" : "Next alert " + DateFormat.getDateTimeInstance().format(new Date(next)), 14, muted, false);
             LinearLayout controls = row(card);
             button(controls, "Edit", () -> editLifeCheckReminder(reminder));
             button(controls, "Delete", () -> new AlertDialog.Builder(this).setTitle("Delete this reminder?")
@@ -445,14 +496,14 @@ public class MainActivity extends Activity {
     private void editLifeCheckReminder(LifeCheckReminders.Reminder existing) {
         java.util.Calendar tomorrow = java.util.Calendar.getInstance();
         tomorrow.add(java.util.Calendar.DAY_OF_MONTH, 1);
+        int defaultTime = LifeCheckReminders.randomDefault(this) ? random.nextInt(1440) : LifeCheckReminders.defaultTime(this);
         int[] values = existing == null
                 ? new int[]{tomorrow.get(java.util.Calendar.YEAR), tomorrow.get(java.util.Calendar.MONTH),
-                    tomorrow.get(java.util.Calendar.DAY_OF_MONTH), 8, 0}
+                    tomorrow.get(java.util.Calendar.DAY_OF_MONTH), defaultTime / 60, defaultTime % 60}
                 : new int[]{existing.year, existing.month, existing.day, existing.hour, existing.minute};
         LinearLayout fields = new LinearLayout(this);
         fields.setOrientation(LinearLayout.VERTICAL);
         fields.setPadding(dp(18), dp(8), dp(18), dp(12));
-        EditText title = field(fields, "Title", existing == null ? "" : existing.title, false);
         EditText body = field(fields, "Message or affirmation", existing == null ? "" : existing.message, false);
         body.setSingleLine(false);
         body.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -463,11 +514,7 @@ public class MainActivity extends Activity {
             values[0] = y; values[1] = m; values[2] = d;
             date.setText(calendarDate(y, m, d));
         }, values[0], values[1], values[2]).show());
-        Button time = button(fields, reminderTime(values[3], values[4]), () -> {});
-        time.setOnClickListener(view -> new android.app.TimePickerDialog(this, (picker, h, m) -> {
-            values[3] = h; values[4] = m;
-            time.setText(reminderTime(h, m));
-        }, values[3], values[4], android.text.format.DateFormat.is24HourFormat(this)).show());
+        reminderTimeControls(fields, values, 3, true);
 
         text(fields, "Repeat", 15, ink, true);
         android.widget.Spinner repeat = new android.widget.Spinner(this);
@@ -477,44 +524,47 @@ public class MainActivity extends Activity {
         repeat.setAdapter(choices);
         repeat.setSelection(existing == null ? 0 : existing.repeat);
         fields.addView(repeat, new LinearLayout.LayoutParams(-1, dp(48)));
+        LinearLayout limitRow = row(fields);
+        text(limitRow, "Repeat times", 14, ink, true).setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        EditText repeatLimit = field(limitRow, "Repeat times", Integer.toString(existing == null || existing.repeatLimit == 0 ? 100 : existing.repeatLimit), true);
+        repeatLimit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        repeatLimit.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        android.widget.CheckBox unlimited = new android.widget.CheckBox(this);
+        unlimited.setText("Unlimited");
+        unlimited.setChecked(existing != null && existing.repeatLimit == 0);
+        limitRow.addView(unlimited);
+        repeatLimit.setEnabled(!unlimited.isChecked());
+        unlimited.setOnCheckedChangeListener((view, checked) -> repeatLimit.setEnabled(!checked));
 
-        text(fields, "Five alerts · minutes before the time", 16, ink, true);
-        text(fields, "Use 0 for an alert at the scheduled time.", 14, muted, false);
-        EditText[] offsets = new EditText[5];
-        int[] initial = existing == null || existing.leads.length != 5 ? LifeCheckReminders.DEFAULT_LEADS : existing.leads;
-        LinearLayout alerts = row(fields);
-        for (int i = 0; i < offsets.length; i++) {
-            offsets[i] = field(alerts, "Alert " + (i + 1), Integer.toString(initial[i]), true);
-            offsets[i].setContentDescription("Alert " + (i + 1) + " minutes before");
-            offsets[i].setInputType(InputType.TYPE_CLASS_NUMBER);
-            offsets[i].setSelectAllOnFocus(true);
-            offsets[i].setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        }
+        int[] initial = existing == null || existing.leads.length != 5
+                ? LifeCheckReminders.defaultLeads(this) : existing.leads;
+        EditText[] offsets = reminderOffsetFields(fields, initial);
 
         ScrollView bodyScroll = new ScrollView(this);
         bodyScroll.addView(fields);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(existing == null ? "New reminder" : "Edit reminder")
                 .setView(bodyScroll).setNegativeButton("Cancel", null).setPositiveButton("Save", null).create();
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-            String name = title.getText().toString().trim();
-            if (name.isEmpty()) {
-                title.setError("Enter a title.");
+            String message = body.getText().toString().trim();
+            if (message.isEmpty()) {
+                body.setError("Enter a message.");
                 return;
             }
-            int[] leads = new int[offsets.length];
-            java.util.Set<Integer> used = new java.util.HashSet<>();
-            for (int i = 0; i < leads.length; i++) {
-                try { leads[i] = Integer.parseInt(offsets[i].getText().toString().trim()); }
-                catch (NumberFormatException invalid) { leads[i] = -1; }
-                if (leads[i] < 0 || leads[i] > 10080 || !used.add(leads[i])) {
-                    offsets[i].setError("Use a different value between 0 and 10080.");
+            int[] leads = readReminderOffsets(offsets);
+            if (leads == null) return;
+            int limit = 0;
+            if (!unlimited.isChecked()) {
+                try { limit = Integer.parseInt(repeatLimit.getText().toString().trim()); }
+                catch (NumberFormatException invalid) { limit = 0; }
+                if (limit < 1) {
+                    repeatLimit.setError("Enter at least 1");
                     return;
                 }
             }
             LifeCheckReminders.Reminder reminder = new LifeCheckReminders.Reminder(
                     existing == null ? UUID.randomUUID().toString() : existing.id,
-                    name, body.getText().toString().trim(), values[0], values[1], values[2], values[3], values[4],
-                    repeat.getSelectedItemPosition(), leads);
+                    message, values[0], values[1], values[2], values[3], values[4],
+                    repeat.getSelectedItemPosition(), leads, limit);
             long now = System.currentTimeMillis();
             boolean upcoming = false;
             for (int i = 0; i < leads.length; i++) upcoming |= reminder.next(i, now) > 0;
@@ -530,6 +580,91 @@ public class MainActivity extends Activity {
                     && !getPreferences(MODE_PRIVATE).getBoolean("askedNotifications", false)) enableNotifications();
         }));
         dialog.show();
+    }
+
+    private void reminderTimeControls(LinearLayout fields, int[] values, int hourIndex, boolean randomize) {
+        int minuteIndex = hourIndex + 1;
+        LinearLayout controls = row(fields);
+        Button time = button(controls, reminderTime(values[hourIndex], values[minuteIndex]), () -> {});
+        time.setOnClickListener(view -> new android.app.TimePickerDialog(this, (picker, h, m) -> {
+            values[hourIndex] = h;
+            values[minuteIndex] = m;
+            time.setText(reminderTime(h, m));
+        }, values[hourIndex], values[minuteIndex], android.text.format.DateFormat.is24HourFormat(this)).show());
+        if (randomize) button(controls, "Random time", () -> {
+            int current = values[hourIndex] * 60 + values[minuteIndex];
+            int selected = java.util.concurrent.ThreadLocalRandom.current().nextInt(1439);
+            if (selected >= current) selected++;
+            values[hourIndex] = selected / 60;
+            values[minuteIndex] = selected % 60;
+            time.setText(reminderTime(values[hourIndex], values[minuteIndex]));
+        });
+    }
+
+    private EditText[] reminderOffsetFields(LinearLayout fields, int[] initial) {
+        text(fields, "Five alerts · minutes before the time", 16, ink, true);
+        text(fields, "Use 0 for an alert at the scheduled time.", 14, muted, false);
+        EditText[] offsets = new EditText[5];
+        LinearLayout alerts = row(fields);
+        for (int i = 0; i < offsets.length; i++) {
+            offsets[i] = field(alerts, "Alert " + (i + 1), Integer.toString(initial[i]), true);
+            offsets[i].setContentDescription("Alert " + (i + 1) + " minutes before");
+            offsets[i].setInputType(InputType.TYPE_CLASS_NUMBER);
+            offsets[i].setSelectAllOnFocus(true);
+            offsets[i].setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        }
+
+        return offsets;
+    }
+
+    private int[] readReminderOffsets(EditText[] offsets) {
+        int[] leads = new int[offsets.length];
+        java.util.Set<Integer> used = new java.util.HashSet<>();
+        for (int i = 0; i < leads.length; i++) {
+            try { leads[i] = Integer.parseInt(offsets[i].getText().toString().trim()); }
+            catch (NumberFormatException invalid) { leads[i] = -1; }
+            if (leads[i] < 0 || leads[i] > 10080 || !used.add(leads[i])) {
+                offsets[i].setError("Use a different value between 0 and 10080.");
+                return null;
+            }
+        }
+        return leads;
+    }
+
+    private void editReminderDefaults() {
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(dp(18), dp(8), dp(18), dp(12));
+        int minutes = LifeCheckReminders.defaultTime(this);
+        int[] time = {minutes / 60, minutes % 60};
+        android.widget.CheckBox randomDefault = new android.widget.CheckBox(this);
+        randomDefault.setText("Random time for new reminders");
+        randomDefault.setChecked(LifeCheckReminders.randomDefault(this));
+        fields.addView(randomDefault);
+        text(fields, "Scheduled time when random time is off", 16, ink, true);
+        reminderTimeControls(fields, time, 0, false);
+        EditText[] offsets = reminderOffsetFields(fields, LifeCheckReminders.defaultLeads(this));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Default notification times")
+                .setView(fields).setNegativeButton("Cancel", null).setPositiveButton("Save", null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            int[] leads = readReminderOffsets(offsets);
+            if (leads == null) return;
+            LifeCheckReminders.saveDefaults(this, time[0] * 60 + time[1], leads, randomDefault.isChecked());
+            dialog.dismiss();
+        }));
+        dialog.show();
+    }
+
+    private void openReminderSoundSettings() {
+        LifeCheckReminders.ensureChannel(this);
+        try {
+            startActivity(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, LifeCheckReminders.CHANNEL));
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName())));
+        }
     }
 
     private void remindersScreen() {
@@ -750,7 +885,16 @@ public class MainActivity extends Activity {
         menu.getMenu().add(0, 4, 7, "Delete");
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
-                case 1: editor(routine); return true;
+                case 1:
+                    RoutineRun active = RoutinePlaybackService.current();
+                    if (active != null && active.routineId == routine.id) {
+                        run = active;
+                        RoutinePlaybackService.setActivityVisible(resumed);
+                        editRunningRoutine();
+                    } else {
+                        editor(routine);
+                    }
+                    return true;
                 case 2: exportCsv(routine); return true;
                 case 3: confirmReduction(routine); return true;
                 case 4: confirmDelete(routine); return true;
@@ -775,10 +919,11 @@ public class MainActivity extends Activity {
 
         RoutineStore.Routine copy = new RoutineStore.Routine(0, name);
         copy.weekdays = source.weekdays;
+        copy.phase = source.phase;
         for (RoutineStore.Task task : source.tasks) {
             copy.tasks.add(new RoutineStore.Task(task.name, task.durationMs, task.color));
         }
-        store.save(copy);
+        saveRoutine(copy);
         home();
         message("Created " + name + ".");
     }
@@ -801,7 +946,7 @@ public class MainActivity extends Activity {
                         int shorter = TaskTiming.reduce(task.durationMs);
                         routine.tasks.set(i, task.withDuration(shorter, shorter != task.durationMs ? task.durationMs : 0));
                     }
-                    store.save(routine);
+                    saveRoutine(routine);
                     home();
                     message("Routine durations saved.");
                 }).show();
@@ -811,22 +956,25 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Level Up?")
                 .setMessage("Reduce durations by 5% and add one to each rep count in " + routine.name + ".")
                 .setNegativeButton("Cancel", null).setPositiveButton("Level Up", (dialog, which) -> {
-                    boolean changed = false;
+                    int shortenedTasks = 0;
+                    int increasedRepTasks = 0;
                     boolean shortened = false;
                     for (RoutineStore.Task task : routine.tasks) shortened |= TaskTiming.reduce(task.durationMs) != task.durationMs;
                     for (int i = 0; i < routine.tasks.size(); i++) {
                         RoutineStore.Task task = routine.tasks.get(i);
                         String name = TaskTiming.incrementReps(task.name);
                         int duration = TaskTiming.reduce(task.durationMs);
-                        changed |= !name.equals(task.name) || duration != task.durationMs;
+                        if (!name.equals(task.name)) increasedRepTasks++;
+                        if (duration != task.durationMs) shortenedTasks++;
                         int undo = shortened ? (duration == task.durationMs ? 0 : task.durationMs) : task.undoMs;
                         routine.tasks.set(i, task.withName(name).withDuration(duration, undo));
                     }
-                    if (!changed) {
+                    if (shortenedTasks == 0 && increasedRepTasks == 0) {
                         message("No durations or reps to change.");
                         return;
                     }
-                    store.save(routine);
+                    store.saveLevelUp(routine, shortenedTasks + " shortened · " + increasedRepTasks + " with more reps");
+                    warnLargeRoutine(routine.tasks.size());
                     message("Routine leveled up.");
                     finished.run();
                 }).show();
@@ -842,7 +990,7 @@ public class MainActivity extends Activity {
             RoutineStore.Task task = routine.tasks.get(i);
             if (task.undoMs != 0) routine.tasks.set(i, task.withDuration(task.undoMs, 0));
         }
-        store.save(routine);
+        saveRoutine(routine);
         home();
         message("Previous durations restored.");
     }
@@ -858,7 +1006,7 @@ public class MainActivity extends Activity {
             }
         }
         if (changed) {
-            store.save(routine);
+            saveRoutine(routine);
             message("Reps incremented.");
         } else {
             message("No rep numbers found, such as _12_.");
@@ -959,6 +1107,11 @@ public class MainActivity extends Activity {
         editorWeekdays = routine.weekdays;
         Button weekdays = button(page, weekdayLabel(), () -> {});
         weekdays.setOnClickListener(view -> chooseRoutineWeekdays(weekdays));
+        editorPhase = field(page, "Phase (optional)", routine.phase == null ? "" : routine.phase.toString(), true);
+        editorPhase.setInputType(InputType.TYPE_CLASS_NUMBER);
+        editorExpectedStart = routine.expectedStart;
+        Button startTime = button(page, expectedStartLabel(), () -> {});
+        startTime.setOnClickListener(view -> chooseExpectedStart(startTime));
         text(page, editingRun ? (run.routineId == 0 ? "This older run is paused while you edit. Changes apply to this run only." : "Changes save to the routine. The timer is paused while you edit.")
                 : "Tasks run from top to bottom. Enter durations in seconds.", 15, muted, false);
         expandedEditorTask = null;
@@ -981,7 +1134,34 @@ public class MainActivity extends Activity {
         if (routine.id != 0 && !editingOtherRoutine) {
             button(page, "Delete routine", () -> confirmDelete(routine));
         }
-        loadEditorRows(routine.tasks, add, go, save);
+        Button r7 = button(toolbar, "R7-This Routine", this::createEditorR7Task);
+        loadEditorRows(routine.tasks, add, go, save, r7);
+    }
+
+    private String expectedStartLabel() {
+        return editorExpectedStart < 0 ? "Expected Start Time · Off"
+                : "Expected Start Time · " + reminderTime(editorExpectedStart / 60, editorExpectedStart % 60);
+    }
+
+    private void chooseExpectedStart(Button button) {
+        int initial = editorExpectedStart < 0 ? 480 : editorExpectedStart;
+        android.app.TimePickerDialog picker = new android.app.TimePickerDialog(this, (view, hour, minute) -> {
+            editorExpectedStart = hour * 60 + minute;
+            button.setText(expectedStartLabel());
+        }, initial / 60, initial % 60, android.text.format.DateFormat.is24HourFormat(this));
+        picker.setTitle("Expected Start Time");
+        picker.setButton(AlertDialog.BUTTON_NEUTRAL, "Turn off", (dialog, which) -> {
+            editorExpectedStart = -1;
+            button.setText(expectedStartLabel());
+        });
+        picker.show();
+    }
+
+    private void scheduleEditedExpectedStart(RoutineStore.Routine routine) {
+        RoutineReminders.scheduleExpected(this, routine);
+        if (routine.expectedStart >= 0 && android.os.Build.VERSION.SDK_INT >= 33
+                && !getSystemService(android.app.NotificationManager.class).areNotificationsEnabled()
+                && !getPreferences(MODE_PRIVATE).getBoolean("askedNotifications", false)) enableNotifications();
     }
 
     private String weekdayLabel() {
@@ -1000,7 +1180,7 @@ public class MainActivity extends Activity {
                 }).show();
     }
 
-    private void loadEditorRows(List<RoutineStore.Task> tasks, Button add, Button go, Button save) {
+    private void loadEditorRows(List<RoutineStore.Task> tasks, Button add, Button go, Button save, Button r7) {
         if (tasks.isEmpty()) {
             addEditorTask(null);
             return;
@@ -1011,6 +1191,7 @@ public class MainActivity extends Activity {
         TextView status = text(page, "Loading tasks…", 15, muted, false);
         loadingRows.setVisibility(android.view.View.GONE);
         add.setEnabled(false);
+        r7.setEnabled(false);
         go.setEnabled(false);
         save.setEnabled(false);
         taskSearch.setEnabled(false);
@@ -1031,6 +1212,7 @@ public class MainActivity extends Activity {
                 loadingRows.setVisibility(android.view.View.VISIBLE);
                 status.setVisibility(android.view.View.GONE);
                 add.setEnabled(true);
+                r7.setEnabled(true);
                 go.setEnabled(true);
                 save.setEnabled(true);
                 taskSearch.setEnabled(true);
@@ -1085,6 +1267,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Delete", (dialog, which) -> {
                     List<RoutineStore.Reminder> reminders = store.reminders();
                     store.delete(routine);
+                    RoutineReminders.cancelExpected(this, routine.id);
                     for (RoutineStore.Reminder reminder : reminders) {
                         if (reminder.routineId == routine.id) RoutineReminders.cancel(this, reminder.id);
                     }
@@ -1209,10 +1392,6 @@ public class MainActivity extends Activity {
     }
 
     private void addEditorTask(RoutineStore.Task task, int position) {
-        if (taskRows.getChildCount() >= RoutineCsv.MAX_TASKS) {
-            message("Maximum 200 tasks per routine.");
-            return;
-        }
         EditorTaskCard item = new EditorTaskCard(task);
         LinearLayout.LayoutParams itemLayout = new LinearLayout.LayoutParams(-1, -2);
         itemLayout.bottomMargin = dp(8);
@@ -1296,10 +1475,6 @@ public class MainActivity extends Activity {
     }
 
     private void splitEditorTask(EditorTaskCard item) {
-        if (taskRows.getChildCount() >= RoutineCsv.MAX_TASKS) {
-            message("Maximum 200 tasks per routine.");
-            return;
-        }
         item.open();
         EditText name = item.name;
         EditorClock duration = item.duration;
@@ -1308,7 +1483,7 @@ public class MainActivity extends Activity {
         if (original == null) return;
         splitTaskDialog(original, (first, second) -> {
             int position = taskRows.indexOfChild(item);
-            if (position < 0 || taskRows.getChildCount() >= RoutineCsv.MAX_TASKS) return false;
+            if (position < 0) return false;
             name.setText(first.name);
             duration.setDuration(first.durationMs);
             showColor(color, first.color);
@@ -1460,7 +1635,11 @@ public class MainActivity extends Activity {
         RoutineStore.Routine draft = new RoutineStore.Routine(0, run.name);
         draft.tasks.addAll(run.tasks);
         RoutineStore.Routine saved = run.routineId == 0 ? null : store.find(run.routineId);
-        if (saved != null) draft.weekdays = saved.weekdays;
+        if (saved != null) {
+            draft.weekdays = saved.weekdays;
+            draft.phase = saved.phase;
+            draft.expectedStart = saved.expectedStart;
+        }
         editor(draft);
     }
 
@@ -1484,6 +1663,8 @@ public class MainActivity extends Activity {
         run.paused = pausedBeforeEdit;
         run.deadline = SystemClock.elapsedRealtime() + run.remaining;
         saveRunChanges(savedDraft, draft == null ? null : "Edited current run", null);
+        if (savedDraft != null) scheduleEditedExpectedStart(savedDraft);
+        else if (draft != null) warnLargeRoutine(draft.tasks.size());
         runner();
     }
 
@@ -1517,10 +1698,24 @@ public class MainActivity extends Activity {
             return;
         }
         RoutineStore.Routine routine = new RoutineStore.Routine(id, name);
+        String phase = editorPhase.getText().toString().trim();
+        if (!phase.isEmpty()) {
+            if (!phase.matches("[0-9]+")) {
+                editorPhase.setError("Enter a whole number");
+                editorPhase.requestFocus();
+                return;
+            }
+            routine.phase = new java.math.BigInteger(phase);
+        }
         routine.weekdays = editorWeekdays;
+        routine.expectedStart = editorExpectedStart;
         RoutineStore.Routine stored = editingRun && run.routineId != 0 ? store.find(run.routineId) : null;
         RoutineStore.Routine savedDraft = stored == null ? null : new RoutineStore.Routine(stored.id, name);
-        if (savedDraft != null) savedDraft.weekdays = editorWeekdays;
+        if (savedDraft != null) {
+            savedDraft.weekdays = editorWeekdays;
+            savedDraft.phase = routine.phase;
+            savedDraft.expectedStart = editorExpectedStart;
+        }
         int resumeIndex = -1;
         boolean sameTask = false;
         long firstRemaining = 0;
@@ -1557,16 +1752,13 @@ public class MainActivity extends Activity {
             message("Add at least one task.");
             return;
         }
-        if (savedDraft != null && savedDraft.tasks.size() > RoutineCsv.MAX_TASKS) {
-            message("Maximum 200 tasks per routine.");
-            return;
-        }
         if (editingRun) {
             if (resumeIndex < 0) resumeIndex = Math.min(run.index, routine.tasks.size() - 1);
             leaveRunEditor(routine, savedDraft, resumeIndex, sameTask, firstRemaining);
         }
         else {
-            store.save(routine);
+            saveRoutine(routine);
+            scheduleEditedExpectedStart(routine);
             if (editingOtherRoutine) returnFromOtherEditor();
             else home();
         }
@@ -1583,22 +1775,34 @@ public class MainActivity extends Activity {
                 labels.add(routine.name);
             }
         }
+        AlertDialog.Builder picker = new AlertDialog.Builder(this).setTitle("Edit Other Routine")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Make New Routine", (dialog, which) ->
+                        openOtherRoutineEditor(owner, new RoutineStore.Routine(0, "")));
         if (choices.isEmpty()) {
-            message("No other routines to edit.");
+            picker.setMessage("Create a new routine while your timer runs.");
+        } else {
+            picker.setItems(labels.toArray(new String[0]), (dialog, which) ->
+                    openOtherRoutineEditor(owner, choices.get(which)));
+        }
+        picker.show();
+    }
+
+    private void openOtherRoutineEditor(RoutineRun owner, RoutineStore.Routine routine) {
+        RoutineRun active = RoutinePlaybackService.current();
+        if (active == null && run == null) {
+            editor(routine);
             return;
         }
-        new AlertDialog.Builder(this).setTitle("Edit Other Routine")
-                .setItems(labels.toArray(new String[0]), (dialog, which) -> {
-                    if (run != owner || RoutinePlaybackService.current() != owner) return;
-                    if (!RoutinePlaybackService.ensureStarted(this)) {
-                        message("Android could not keep the timer running while you edit.");
-                        return;
-                    }
-                    editingOtherRoutine = true;
-                    handler.removeCallbacks(tick);
-                    RoutinePlaybackService.setActivityVisible(false);
-                    editor(choices.get(which));
-                }).setNegativeButton("Cancel", null).show();
+        if (run != owner || active != owner) return;
+        if (!RoutinePlaybackService.ensureStarted(this)) {
+            message("Android could not keep the timer running while you edit.");
+            return;
+        }
+        editingOtherRoutine = true;
+        handler.removeCallbacks(tick);
+        RoutinePlaybackService.setActivityVisible(false);
+        editor(routine);
     }
 
     private void returnFromOtherEditor() {
@@ -1611,14 +1815,46 @@ public class MainActivity extends Activity {
         else home();
     }
 
+    private void openMainMenuDuringRun() {
+        if (run == null || !RoutinePlaybackService.ensureStarted(this)) return;
+        handler.removeCallbacks(tick);
+        home();
+    }
+
+    private void updateRunBanner() {
+        if (activeRunBanner == null) return;
+        handler.removeCallbacks(refreshRunBanner);
+        RoutineRun active = RoutinePlaybackService.current();
+        ((View) activeRunBanner.getParent()).setVisibility(active == null ? View.GONE : View.VISIBLE);
+        if (active == null) return;
+        activeRunBanner.setText((active.paused ? "Routine paused" : "Routine in progress")
+                + " · Return to timer\n" + active.name);
+        if (resumed) handler.postDelayed(refreshRunBanner, 1000);
+    }
+
+    private void openActiveTimer() {
+        if ("edit".equals(screen)) {
+            confirmDiscardEditor();
+            return;
+        }
+        run = RoutinePlaybackService.current();
+        if (run == null) {
+            updateRunBanner();
+            return;
+        }
+        viewingRunUtility = false;
+        RoutinePlaybackService.setActivityVisible(resumed);
+        runner();
+    }
+
     private void start(RoutineStore.Routine routine) {
         if (routine.tasks.isEmpty()) return;
         editingRun = false;
         editingOtherRoutine = false;
         viewingRunUtility = false;
         RoutinePlaybackService.setActivityVisible(resumed);
-        audio.setVolume(100);
         run = new RoutineRun();
+        audio.setVolume(run.volume);
         run.name = routine.name;
         run.routineId = routine.id;
         run.tasks.addAll(routine.tasks);
@@ -1631,11 +1867,12 @@ public class MainActivity extends Activity {
     }
 
     private void handleWatchRequest(String node, byte[] data) {
-        if (!resumed || editingOtherRoutine || viewingRunUtility) return;
+        if (!resumed || editingOtherRoutine || viewingRunUtility
+                || (!"run".equals(screen) && RoutinePlaybackService.current() != null)) return;
         try {
             JSONObject request = WatchLink.request(data);
             String command = request.optString("command");
-            if ("start".equals(command) && run == null && ("home".equals(screen) || "summary".equals(screen))) {
+            if ("start".equals(command) && RoutinePlaybackService.current() == null && ("home".equals(screen) || "summary".equals(screen))) {
                 RoutineStore.Routine routine = store.find(request.optLong("routineId"));
                 if (routine != null) start(routine);
             } else if ("run".equals(screen) && WatchLink.matches(run, request)) {
@@ -1737,6 +1974,7 @@ public class MainActivity extends Activity {
                 new TimerOption("Edit task name", this::renameRunningTask, true),
                 new TimerOption("End routine", this::confirmStop, false),
                 new TimerOption("Go to task", this::pickRunningTask, false),
+                new TimerOption("Main Menu", this::openMainMenuDuringRun, false),
                 new TimerOption("Move <<", () -> moveRunningTask(-1), true),
                 new TimerOption("Move >>", () -> moveRunningTask(1), true),
                 new TimerOption("Move __ <<", () -> moveTaskByCount(-1), true),
@@ -2019,12 +2257,15 @@ public class MainActivity extends Activity {
         parent.addView(volume, new LinearLayout.LayoutParams(-1, dp(44)));
         volume.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(android.widget.SeekBar bar, int value, boolean fromUser) {
-                if (!fromUser) return;
+                if (!fromUser || run == null) return;
+                run.volume = value;
                 audio.setVolume(value);
                 label.setText("Voice and beeps volume  " + value + "%");
             }
             @Override public void onStartTrackingTouch(android.widget.SeekBar bar) {}
-            @Override public void onStopTrackingTouch(android.widget.SeekBar bar) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar bar) {
+                if (run != null) checkpoint(null, null, System.currentTimeMillis(), false);
+            }
         });
     }
 
@@ -2111,6 +2352,7 @@ public class MainActivity extends Activity {
 
     private void finish(String action, String task, long time, String result) {
         run.finish(this, store, action, task, time, result);
+        warnLargeRoutine(run.tasks.size());
         if ("Finished".equals(result)) audio.routineComplete(time);
         String name = run.name;
         long routineId = run.routineId;
@@ -2128,7 +2370,7 @@ public class MainActivity extends Activity {
             RoutineStore.Routine routine = store.find(routineId);
             if (routine != null) confirmLevelUp(routine, () -> showRunSummary(name, routineId, result));
         });
-        button(page, "Run history", this::history);
+        button(page, "History", this::history);
     }
 
     private void togglePause() {
@@ -2198,7 +2440,7 @@ public class MainActivity extends Activity {
             if (position != null) owner.savedPositions.put(changed, position);
             saveRunChanges(saved, "Renamed task", label);
             runner();
-        } else if (saved != null) store.save(saved);
+        } else if (saved != null) saveRoutine(saved);
     }
 
     private void deleteRunningTask() {
@@ -2229,7 +2471,7 @@ public class MainActivity extends Activity {
                         android.database.sqlite.SQLiteDatabase db = store.getWritableDatabase();
                         db.beginTransaction();
                         try {
-                            if (saved != null) store.save(saved);
+                            if (saved != null) saveRoutine(saved);
                             audio.silence();
                             finish("Deleted task", original.name, System.currentTimeMillis(), "Finished");
                             db.setTransactionSuccessful();
@@ -2277,7 +2519,7 @@ public class MainActivity extends Activity {
                 saveRunChanges(saved, "Changed task color", selected.name);
                 runner();
             } else if (saved != null) {
-                store.save(saved);
+                saveRoutine(saved);
             }
             if (saved != null) message("Task color saved.");
             else if (index >= 0) message("Task color updated for this run.");
@@ -2309,8 +2551,10 @@ public class MainActivity extends Activity {
 
     private void addRunNote() {
         if (run == null || !stillCurrent(run, run.index)) return;
-        String routine = run.name;
-        String task = currentTask().name;
+        addNote(run.name, currentTask().name);
+    }
+
+    private void addNote(String routine, String task) {
         LinearLayout fields = new LinearLayout(this);
         fields.setOrientation(LinearLayout.VERTICAL);
         fields.setPadding(dp(20), dp(8), dp(20), dp(8));
@@ -2334,6 +2578,7 @@ public class MainActivity extends Activity {
                 }
                 store.addNote(System.currentTimeMillis(), routine, task, body);
                 dialog.dismiss();
+                if ("notes".equals(screen)) notesScreen();
                 message("Note saved.");
             });
             note.post(() -> getSystemService(android.view.inputmethod.InputMethodManager.class)
@@ -2373,6 +2618,7 @@ public class MainActivity extends Activity {
     private void notesScreen() {
         frame("notes", paper);
         text(page, "Notes", 30, ink, true);
+        button(page, "Add note", () -> addNote("General", "Note"));
         if (viewingRunUtility) button(page, "Back to timer", this::returnFromRunUtility);
         else button(page, "Back to routines", this::home);
         List<android.widget.CheckBox> all = new ArrayList<>();
@@ -2387,7 +2633,7 @@ public class MainActivity extends Activity {
         try (Cursor notes = store.notes()) {
             if (notes.getCount() == 0) {
                 controls.setVisibility(android.view.View.GONE);
-                text(page, "Notes you add during routines appear here.", 16, muted, false);
+                text(page, "Notes you add appear here.", 16, muted, false);
             }
             String currentSection = null;
             List<android.widget.CheckBox> section = null;
@@ -2484,11 +2730,6 @@ public class MainActivity extends Activity {
         RoutineStore.Routine stored = owner.routineId == 0 ? null : store.find(owner.routineId);
         RoutineStore.Routine saved = stored != null && position != null && position < stored.tasks.size()
                 ? stored : null;
-        if (owner.tasks.size() >= RoutineCsv.MAX_TASKS
-                || (saved != null && saved.tasks.size() >= RoutineCsv.MAX_TASKS)) {
-            message("Maximum 200 tasks per routine.");
-            return;
-        }
 
         boolean wasPaused = owner.paused;
         long remaining = Math.max(1, timeLeft());
@@ -2537,6 +2778,24 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void createEditorR7Task() {
+        createR7TaskDialog(true, draft -> {
+            for (int i = 0; i < taskRows.getChildCount(); i++) {
+                EditorTaskCard item = (EditorTaskCard) taskRows.getChildAt(i);
+                if (item.nameValue().trim().equalsIgnoreCase(draft.name)) {
+                    message("A task with this name already exists.");
+                    return false;
+                }
+            }
+            int position = random.nextInt(taskRows.getChildCount() + 1);
+            addEditorTask(draft, position);
+            taskSearch.setText("");
+            filterTasks();
+            message("Added at task " + (position + 1) + ". Save the routine to keep it.");
+            return true;
+        });
+    }
+
     private void createR7Task() {
         createR7Task(false);
     }
@@ -2547,6 +2806,10 @@ public class MainActivity extends Activity {
             message("Start a saved routine to use R7-This Routine.");
             return;
         }
+        createR7TaskDialog(currentOnly, draft -> insertR7Task(draft, targetId));
+    }
+
+    private void createR7TaskDialog(boolean currentOnly, java.util.function.Predicate<RoutineStore.Task> insert) {
         LinearLayout fields = new LinearLayout(this);
         fields.setOrientation(LinearLayout.VERTICAL);
         fields.setPadding(dp(20), dp(8), dp(20), dp(8));
@@ -2563,16 +2826,17 @@ public class MainActivity extends Activity {
             RoutineStore.Task draft = readEditorTask(name, duration, (int) color.getTag(), null);
             if (draft == null) return;
             String label = draft.name.startsWith("(adj) - ") ? draft.name : "(adj) - " + draft.name;
-            if (insertR7Task(draft.withName(label), targetId)) dialog.dismiss();
+            if (insert.test(draft.withName(label))) dialog.dismiss();
         }));
         dialog.show();
     }
 
     private boolean insertR7Task(RoutineStore.Task task, long targetId) {
-        if (run != null) settle();
+        run = RoutinePlaybackService.current();
+        if (run != null && "run".equals(screen)) settle();
         List<RoutineStore.Routine> eligible = new ArrayList<>();
         for (RoutineStore.Routine routine : store.list()) {
-            if (routine.tasks.size() >= RoutineCsv.MAX_TASKS || (targetId != 0 && routine.id != targetId)) continue;
+            if (targetId != 0 && routine.id != targetId) continue;
             boolean duplicate = false;
             for (RoutineStore.Task saved : routine.tasks) {
                 if (saved.name.trim().equalsIgnoreCase(task.name)) {
@@ -2594,9 +2858,10 @@ public class MainActivity extends Activity {
         if (run != null && target.id == run.routineId) {
             run.insertSavedTask(position, task);
             saveRunChanges(target, "R7 task inserted", task.name);
-            runner();
+            if ("home".equals(screen)) home();
+            else if ("run".equals(screen)) runner();
         } else {
-            store.save(target);
+            saveRoutine(target);
             if ("home".equals(screen)) home();
             else if (run != null && "run".equals(screen)) runner();
         }
@@ -2608,10 +2873,6 @@ public class MainActivity extends Activity {
         if (!stillCurrent(run, run.index)) return;
         RoutineRun expected = run;
         RoutineStore.Task openingTask = currentTask();
-        if (run.tasks.size() >= RoutineCsv.MAX_TASKS) {
-            message("Maximum 200 tasks per run.");
-            return;
-        }
         LinearLayout fields = new LinearLayout(this);
         fields.setPadding(dp(20), 0, dp(20), 0);
         fields.setOrientation(LinearLayout.VERTICAL);
@@ -2631,10 +2892,6 @@ public class MainActivity extends Activity {
                     RoutineStore.Routine saved = store.find(expected.routineId);
                     Integer anchorPosition = expected.savedPositions.get(anchor);
                     if (saved != null && anchorPosition != null && anchorPosition < saved.tasks.size()) {
-                        if (saved.tasks.size() >= RoutineCsv.MAX_TASKS) {
-                            message("Maximum 200 tasks per routine.");
-                            return;
-                        }
                         int position = anchorPosition + 1;
                         saved.tasks.add(position, task);
                         for (java.util.Map.Entry<RoutineStore.Task, Integer> entry : expected.savedPositions.entrySet()) {
@@ -2650,7 +2907,7 @@ public class MainActivity extends Activity {
                         saveRunChanges(saved, saved == null ? "Added for this run" : "Added and saved task", task.name);
                         runner();
                     } else if (saved != null) {
-                        store.save(saved);
+                        saveRoutine(saved);
                     }
                     if (saved != null) message("Task saved to " + saved.name + ".");
                     else message(active ? "Added to this run only. Start a new run to save future additions."
@@ -2663,6 +2920,15 @@ public class MainActivity extends Activity {
         return routine.tasks.get(run.savedPositions.get(active));
     }
 
+    private void saveRoutine(RoutineStore.Routine routine) {
+        store.save(routine);
+        warnLargeRoutine(routine.tasks.size());
+    }
+
+    private void warnLargeRoutine(int count) {
+        if (count > 300) Toast.makeText(this, count + " tasks. Splitting this routine is recommended.", Toast.LENGTH_LONG).show();
+    }
+
     private void saveRunChanges(RoutineStore.Routine saved, String action, String task) {
         if (saved == null) {
             checkpoint(action, task, System.currentTimeMillis(), false);
@@ -2671,7 +2937,7 @@ public class MainActivity extends Activity {
         android.database.sqlite.SQLiteDatabase db = store.getWritableDatabase();
         db.beginTransaction();
         try {
-            store.save(saved);
+            saveRoutine(saved);
             checkpoint(action, task, System.currentTimeMillis(), false);
             db.setTransactionSuccessful();
         } finally {
@@ -2699,7 +2965,10 @@ public class MainActivity extends Activity {
     private void restoreRun() {
         try {
             run = RoutineRun.restore(this, store.activeRun());
-            if (run != null && run.routineId == 0) linkLegacyRun(run);
+            if (run != null) {
+                audio.setVolume(run.volume);
+                if (run.routineId == 0) linkLegacyRun(run);
+            }
         } catch (JSONException error) {
             store.checkpoint(null, null, 0, null, 0, null, null);
             message("The previous run could not be restored.");
@@ -2732,12 +3001,19 @@ public class MainActivity extends Activity {
     }
 
     private void history() {
+        history(true);
+    }
+
+    private void history(boolean levelUps) {
         frame("history", paper);
-        text(page, "Run history", 30, ink, true);
+        text(page, levelUps ? "Level Up history" : "Run history", 30, ink, true);
         button(page, "Back to routines", this::home);
+        button(page, levelUps ? "View all activity" : "View Level Ups", () -> history(!levelUps));
         DateFormat format = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT);
-        try (Cursor rows = store.history()) {
-            if (rows.getCount() == 0) text(page, "Your activity will appear here after you start a routine.", 16, muted, false);
+        try (Cursor rows = store.history(levelUps)) {
+            if (rows.getCount() == 0) {
+                text(page, levelUps ? "Level Ups you apply will appear here." : "Your routine activity will appear here.", 16, muted, false);
+            }
             while (rows.moveToNext()) {
                 LinearLayout card = card();
                 String task = rows.getString(3);
@@ -2791,7 +3067,7 @@ public class MainActivity extends Activity {
             if (request == IMPORT) {
                 try (InputStreamReader reader = new InputStreamReader(
                         getContentResolver().openInputStream(file), StandardCharsets.UTF_8)) {
-                    store.save(RoutineCsv.read(reader, fileName(file)));
+                    saveRoutine(RoutineCsv.read(reader, fileName(file)));
                 }
                 home();
                 message("Routine imported.");
@@ -2904,7 +3180,7 @@ public class MainActivity extends Activity {
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Apply", (dialog, which) -> {
                         for (RoutineStore.Routine routine : store.list()) {
-                            if (applyRules(routine)) store.save(routine);
+                            if (applyRules(routine)) saveRoutine(routine);
                         }
                         message("Auto colors applied.");
                     }).show());

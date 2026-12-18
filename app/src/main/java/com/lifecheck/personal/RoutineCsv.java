@@ -11,7 +11,6 @@ import java.util.List;
 final class RoutineCsv {
     private static final String HEADER = "routine,task,seconds,color";
 
-    static final int MAX_TASKS = 200;
 
     static RoutineStore.Routine read(Reader source, String filename) throws IOException {
         BufferedReader reader = new BufferedReader(source);
@@ -50,7 +49,6 @@ final class RoutineCsv {
             String name = named ? row.get(0) : fileRoutine;
             if (routine == null) routine = new RoutineStore.Routine(0, name);
             if (!routine.name.equals(name)) throw new IOException("Use one routine per CSV.");
-            if (routine.tasks.size() >= MAX_TASKS) throw new IOException("Maximum 200 tasks per routine.");
             int milliseconds;
             try {
                 milliseconds = TaskTiming.parse(row.get(taskIndex + 1));
@@ -121,10 +119,3 @@ final class RoutineCsv {
         return "\"" + value.replace("\"", "\"\"") + "\"";
     }
 }
-
-
-
-
-
-
-

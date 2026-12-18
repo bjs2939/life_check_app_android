@@ -15,6 +15,8 @@ import android.os.Build;
 
 public final class RoutineReminders extends BroadcastReceiver {
     private static final String FIRE = "com.lifecheck.personal.REMINDER";
+    private static final String FIRE_EXPECTED = "com.lifecheck.personal.EXPECTED_START";
+    static final String START_EXPECTED = "com.lifecheck.personal.START_EXPECTED_ROUTINE";
     static final String START = "com.lifecheck.personal.START_REMINDER";
     static final String ID = "reminderId";
     private static final String CHANNEL = "routine_reminders";
@@ -29,6 +31,15 @@ public final class RoutineReminders extends BroadcastReceiver {
             return;
         }
         try (RoutineStore store = new RoutineStore(context)) {
+            if (FIRE_EXPECTED.equals(intent.getAction())) {
+                RoutineStore.Routine routine = store.find(intent.getLongExtra(ID, -1));
+                if (routine == null || routine.expectedStart < 0) return;
+                if (intent.getIntExtra("expectedStart", -1) != routine.expectedStart
+                        || intent.getIntExtra("weekdays", -1) != routine.weekdays) return;
+                scheduleExpected(context, routine);
+                notify(context, routine.id, routine.name, true);
+                return;
+            }
             if (!FIRE.equals(intent.getAction())) {
                 scheduleAll(context, store);
                 return;
@@ -38,12 +49,15 @@ public final class RoutineReminders extends BroadcastReceiver {
             if (reminder == null) return;
             schedule(context, reminder);
             RoutineStore.Routine routine = store.find(reminder.routineId);
-            if (routine != null) notify(context, reminder.id, routine.name);
+            if (routine != null) notify(context, reminder.id, routine.name, false);
         }
     }
 
     static void scheduleAll(Context context, RoutineStore store) {
         for (RoutineStore.Reminder reminder : store.reminders()) schedule(context, reminder);
+        for (RoutineStore.Routine routine : store.list()) {
+            if (routine.expectedStart >= 0) scheduleExpected(context, routine);
+        }
         LifeCheckReminders.migrateDailyAffirmation(context);
         LifeCheckReminders.scheduleAll(context);
     }
@@ -56,6 +70,40 @@ public final class RoutineReminders extends BroadcastReceiver {
     static void schedule(Context context, RoutineStore.Reminder reminder) {
         long next = ReminderSchedule.next(System.currentTimeMillis(), reminder.hour, reminder.minute, reminder.days);
         scheduleAlarm(context, alarmIntent(context, reminder.id), next);
+    }
+
+    static void scheduleExpected(Context context, RoutineStore.Routine routine) {
+        if (routine.expectedStart < 0) {
+            cancelExpected(context, routine.id);
+            return;
+        }
+        int days = routine.weekdays == 0 ? ReminderSchedule.EVERY_DAY : routine.weekdays;
+        long next = ReminderSchedule.next(System.currentTimeMillis(), routine.expectedStart / 60,
+                routine.expectedStart % 60, days);
+        Intent intent = expectedAlarm(context, routine.id).putExtra("expectedStart", routine.expectedStart)
+                .putExtra("weekdays", routine.weekdays);
+        PendingIntent pending = PendingIntent.getBroadcast(context, 0, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        scheduleAlarm(context, pending, next);
+    }
+
+    static void cancelExpected(Context context, long routineId) {
+        PendingIntent pending = PendingIntent.getBroadcast(context, 0, expectedAlarm(context, routineId),
+                PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+        if (pending != null) {
+            context.getSystemService(AlarmManager.class).cancel(pending);
+            pending.cancel();
+        }
+        context.getSystemService(NotificationManager.class).cancel(expectedTag(routineId), 1);
+    }
+
+    static String expectedTag(long id) {
+        return "expected:" + id;
+    }
+
+    private static Intent expectedAlarm(Context context, long id) {
+        return new Intent(context, RoutineReminders.class).setAction(FIRE_EXPECTED)
+                .setData(Uri.parse("lifecheck://expected/" + id)).putExtra(ID, id);
     }
 
     static void scheduleAlarm(Context context, PendingIntent pending, long next) {
@@ -85,7 +133,7 @@ public final class RoutineReminders extends BroadcastReceiver {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    private static void notify(Context context, long id, String name) {
+    private static void notify(Context context, long id, String name, boolean expected) {
         if (Build.VERSION.SDK_INT >= 33
                 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             return;
@@ -95,8 +143,8 @@ public final class RoutineReminders extends BroadcastReceiver {
             manager.createNotificationChannel(new NotificationChannel(CHANNEL,
                     "Routine reminders", NotificationManager.IMPORTANCE_HIGH));
         }
-        Intent intent = new Intent(context, MainActivity.class).setAction(START)
-                .setData(Uri.parse("lifecheck://start/" + id)).putExtra(ID, id)
+        Intent intent = new Intent(context, MainActivity.class).setAction(expected ? START_EXPECTED : START)
+                .setData(Uri.parse((expected ? "lifecheck://start-expected/" : "lifecheck://start/") + id)).putExtra(ID, id)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent start = PendingIntent.getActivity(context, 0, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -110,6 +158,6 @@ public final class RoutineReminders extends BroadcastReceiver {
         if (Build.VERSION.SDK_INT < 26) {
             builder.setDefaults(Notification.DEFAULT_SOUND).setPriority(Notification.PRIORITY_HIGH);
         }
-        manager.notify(Long.toString(id), 1, builder.build());
+        manager.notify(expected ? expectedTag(id) : Long.toString(id), 1, builder.build());
     }
 }

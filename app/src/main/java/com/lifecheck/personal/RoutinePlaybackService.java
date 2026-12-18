@@ -16,6 +16,7 @@ import android.os.SystemClock;
 
 // Service and activity callbacks share the main looper. Only the visible owner advances the run.
 public final class RoutinePlaybackService extends Service {
+    static final String OPEN_TIMER = "com.lifecheck.personal.OPEN_TIMER";
     private static final String CHANNEL = "routine_playback";
     private static final int NOTIFICATION_ID = 84;
     private static RoutinePlaybackService instance;
@@ -105,6 +106,7 @@ public final class RoutinePlaybackService extends Service {
         if (intent == null && current == null) {
             try {
                 current = RoutineRun.restore(this, store.activeRun());
+                if (current != null) output.setVolume(current.volume);
             } catch (org.json.JSONException invalid) {
                 stopSelf();
                 return START_NOT_STICKY;
@@ -124,7 +126,7 @@ public final class RoutinePlaybackService extends Service {
         } else {
             builder = new Notification.Builder(this).setPriority(Notification.PRIORITY_LOW);
         }
-        Intent intent = new Intent(this, MainActivity.class)
+        Intent intent = new Intent(this, MainActivity.class).setAction(OPEN_TIMER)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open = PendingIntent.getActivity(this, 0, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -149,6 +151,11 @@ public final class RoutinePlaybackService extends Service {
         }
     }
 
+    private void warnLargeRoutine(RoutineRun run) {
+        if (run.tasks.size() > 300) android.widget.Toast.makeText(this,
+                run.tasks.size() + " tasks. Splitting this routine is recommended.", android.widget.Toast.LENGTH_LONG).show();
+    }
+
     private void tick() {
         RoutineRun run = current;
         if (activityVisible || run == null || run.paused) {
@@ -164,6 +171,7 @@ public final class RoutinePlaybackService extends Service {
             long timestamp = System.currentTimeMillis() - (now - due);
             if (run.index >= run.tasks.size()) {
                 run.finish(this, store, "Timer finished", task, timestamp, "Finished");
+                warnLargeRoutine(run);
                 output.routineComplete(timestamp);
                 publish(null);
                 return;
@@ -214,6 +222,7 @@ public final class RoutinePlaybackService extends Service {
                         if (run.index >= run.tasks.size()) {
                             long time = System.currentTimeMillis();
                             run.finish(this, store, "Skipped", task, time, "Finished");
+                            warnLargeRoutine(run);
                             output.routineComplete(time);
                             publish(null);
                         } else action = "Skipped";

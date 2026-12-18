@@ -26,6 +26,7 @@ final class RoutineBackup {
             }
             json.endArray();
             if (routine.weekdays != 0) json.name("weekdays").value(routine.weekdays);
+            if (routine.phase != null) json.name("phase").value(routine.phase);
             json.endObject();
         }
         json.endArray().endObject();
@@ -48,7 +49,6 @@ final class RoutineBackup {
                 if (!"tasks".equals(json.nextName())) throw invalid();
                 json.beginArray();
                 while (json.hasNext()) {
-                    if (routine.tasks.size() == RoutineCsv.MAX_TASKS) throw invalid();
                     json.beginObject();
                     if (!"name".equals(json.nextName())) throw invalid();
                     String name = readName(json);
@@ -63,10 +63,20 @@ final class RoutineBackup {
                     routine.tasks.add(new RoutineStore.Task(name, milliseconds, color));
                 }
                 json.endArray();
-                if (json.hasNext()) {
-                    if (!"weekdays".equals(json.nextName())) throw invalid();
-                    routine.weekdays = json.nextInt();
-                    if (routine.weekdays < 0 || routine.weekdays > 127) throw invalid();
+                while (json.hasNext()) {
+                    switch (json.nextName()) {
+                        case "weekdays":
+                            routine.weekdays = json.nextInt();
+                            if (routine.weekdays < 0 || routine.weekdays > 127) throw invalid();
+                            break;
+                        case "phase":
+                            if (json.peek() != JsonToken.NUMBER) throw invalid();
+                            routine.phase = new java.math.BigInteger(json.nextString());
+                            if (routine.phase.signum() < 0) throw invalid();
+                            break;
+                        default:
+                            throw invalid();
+                    }
                 }
                 json.endObject();
                 if (routine.tasks.isEmpty()) throw invalid();

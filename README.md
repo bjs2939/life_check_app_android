@@ -6,9 +6,9 @@ LifeCheck is a personal Android routine timer. Create an ordered list of tasks w
 - **Reduce all by 5%** on a routine card saves shorter durations for that routine. Reductions round up to the next tenth of a second and have a three-second minimum. **Undo last 5% reduction** restores the prior durations from the last reduction made in this version. New tasks start at 90 seconds.
 - **Add next task** inserts a task immediately after the current one.
 - Move controls change the order for the current run. Edits saved through the routine editor apply to future runs. Saved routines, current run state, and events live in an on-device SQLite database.
-- **Run history** shows the 150 most recent events.
+- **History** opens the most recent Level Ups, with a separate view for other routine activity.
 
-The app keeps the screen awake while the timer is visible. The timer reads each task name using an installed offline English voice and beeps at 3, 2, 1 and 0, including with the screen locked. The voice and beeps slider temporarily lowers both cues and resets to 100% on each new task. The phone media volume sets the overall level. A feminine voice is preferred when the engine identifies one. An active routine uses an Android foreground service when you leave the app. Tap its notification to return to the timer.
+The app keeps the screen awake while the timer is visible. The timer reads each task name using an installed offline English voice and beeps at 3, 2, 1 and 0, including with the screen locked. The voice and beeps slider temporarily lowers both cues and starts at 100% for each new routine and holds its selected level across tasks. The phone media volume sets the overall level. A feminine voice is preferred when the engine identifies one. An active routine uses an Android foreground service when you leave the app. Tap its notification to return to the timer.
 
 ## Install the debug build
 
@@ -28,7 +28,7 @@ During a run, **Move <<** swaps the active task with the previous task and follo
 
 ## Editing, navigating, and notes
 
-During playback, **Edit routine** opens the whole routine at the active task. **Edit Other Routine** lets you save changes to a different routine while the current timer and its audio continue. The editor starts with Find Task collapsed. Expand the header and tap **Go to** to select a task, clear the filter, and scroll to it.
+During playback, **Edit routine** opens the whole routine at the active task. **Edit Other Routine** lets you save changes to a different routine while the current timer and its audio continue. Select **Make New Routine** in that picker to create one during playback. The editor starts with Find Task collapsed. Expand the header and tap **Go to** to select a task, clear the filter, and scroll to it.
 
 The timer menu offers **Go to task**, **Edit task name**, **Delete task**, and **Move __ << / Move __ >>** for moves of several positions. A forward move sends the active task later in the run and switches to the next task. A backward move follows the active task. The color picker has six basic colors and 48 additional shades. Editor cards are tinted to match the selected task color.
 
@@ -36,17 +36,17 @@ From **⋯ → Notes**, delete one note, select a routine section, or select all
 
 ## Routine days and reminders
 
-Set **Routine days** in the editor. The home screen shows routines by their next assigned weekday, starting today. Routines without days come last. Routines due on the same day use their existing order.
+Set **Routine days** in the editor. The home screen shows routines by their next assigned weekday, starting today. Routines without days come last. Routines due on the same day use their existing order. Set **Expected Start Time** to get a start notification on the chosen days, or daily with Any day. Tap the notification to start the routine.
 
-Open **Reminders & Affirmations** from the home or active timer menu to create an independent reminder with five adjustable alerts. It can run once, daily, on weekdays, weekly, or monthly. Alerts stay in the notification tray when LifeCheck opens and can mirror to a paired Wear OS watch when its notification settings allow LifeCheck.
+Open **Reminders & Affirmations** from the home or active timer menu to create an independent reminder with five adjustable alerts. New reminders default to a randomly selected time. Set the default notification offsets or a fixed time in the R&A settings. Repeat daily, on weekdays, weekly, or monthly for 100 occurrences by default, with a configurable limit or unlimited recurrence. Use **Send test notification** to check the R&A channel and **Notification sound** to open its Android settings. Alerts stay in the notification tray when LifeCheck opens and can mirror to a paired Wear OS watch when its notification settings allow LifeCheck.
 
-During playback, **View Notes** keeps the timer running. **R7-This Routine** inserts at a random spot in the current routine. The timer previews the next two tasks when available.
+During playback, **Main Menu** keeps the timer running and provides a return banner. Starting another routine requires confirmation. Add notes from the timer, main menu, or Notes screen. **R7-This Routine** inserts at a random spot in the active routine or editor draft. Routines support more than 200 tasks, with a split recommendation over 300 tasks. The timer previews the next two tasks when available.
 
 The timer menu has **Half-Rep** to round rep counts down to half their value, and **Refactor**. Select multiple tasks to move them directly ahead of the current task for this run. They keep their relative order. The interrupted task starts at its full configured duration when reached again.
 
 LifeCheck posts a task-change banner when the timer advances while another app is open. Allow notifications and keep the **Routine task changes** category enabled for banners.
 
-Use **Level Up** on a routine card menu or the run summary to reduce durations by 5% and increment rep counts in one save.
+Use **Level Up** on a routine card menu or the run summary to reduce durations by 5% and increment rep counts in one save. Level Up history records the date and affected task counts. Routine cards sort by upcoming day and optional whole-number phase.
 
 ## Routine notifications and preferences
 
